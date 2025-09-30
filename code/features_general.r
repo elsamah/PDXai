@@ -49,9 +49,16 @@
   return(piecewise_res)
 }
 
-.normalizeVolume <- function(dat2, xcols=c('x1', 'x2'), ref_sample='x1'){
+.normalizeVolume <- function(dat2, xcols=c('x1', 'x2'), 
+                             ref_sample='x1', zero.out=TRUE){
   # xcols <- setdiff(colnames(dat2), "time")
-  max_val <- max(dat2[,ref_sample], na.rm=T)
+  if(zero.out){
+    for(ci in xcols){
+      dat2[,ci] <- dat2[,ci] - dat2[1,ci]
+    }
+  }
+  
+  max_val <- max(abs(dat2[,ref_sample]), na.rm=T)
   for(ci in xcols){
     dat2[,ci] <- dat2[,ci] / max_val
   }
@@ -62,13 +69,18 @@
   for(coli in xcols){
     idx <- which(!is.na(dat2[,coli]))
     datx <- dat2[idx,]
-    spline_fit <- smooth.spline(x = datx$time, y = datx[,coli], spar=spar, df=df)
-    dat2[idx,coli] <- spline_fit$y 
+    spline.y <- tryCatch({
+      spline_fit <- smooth.spline(x = datx$time, y = datx[,coli], spar=spar, df=df)
+      spline_fit$y 
+    }, error=function(e){
+      dat2[idx,coli]
+    })
+    dat2[idx,coli] <- spline.y
   }
   return(dat2)
 }
 
-.forceXevaPlot <- function(dat2){
+.forceXevaPlot <- function(dat2, xlim){
   X <- tidyr::pivot_longer(dat2, cols=c(x1, x2)) %>% 
     as.data.frame %>%
     magrittr::set_colnames(., c('time', 'exp.type', 'mean')) %>%
@@ -94,9 +106,9 @@
   time_breaks <- .getTimepoints(dat, break.size=break.size, 
                                 time_unified = time_unified)
   dat2 <- .getInterpolation(dat, time_unified)  %>%
-    .normalizeVolume 
-  dat2 <- tryCatch({.fitSpline(dat2, spar=0.4)}, error=function(e){dat2})
-  # .forceXevaPlot(dat2)
+    .normalizeVolume  %>%
+    .fitSpline(., spar=0.3)
+  # .forceXevaPlot(dat2) + xlim(0,60)
   
   # Note: x1=control, x2=treatment
   .prependname <- function(v, prepend){

@@ -1,13 +1,13 @@
 ## debug script
 xeva <- readRDS("~/Downloads/Xeva_PDXE.rds")
+drug <- 'BYL719'
 patient_ids <- c("X-1004","X-1008","X-1156")
-pidx <- 2
-xeva_sub <- subsetXeva(xeva, ids = 'paclitaxel', id.name="drug") %>%
+patient_ids <- c("X-2428","X-2428")
+pidx <- 1
+xeva_sub <- subsetXeva(xeva, ids = drug, id.name="drug") %>%
   subsetXeva(., ids = patient_ids, id.name="patient.id")
 
-plt <- ggplot(df, aes_string(x = "time", y = "mean", color = "exp.type"))
-
-Xeva::plotPDX(xeva_sub, drug = 'paclitaxel', 
+Xeva::plotPDX(xeva_sub, drug = drug, 
               vol.normal = FALSE, model.id = NULL,
               major.line.size = 1, patient.id =patient_ids[pidx],
               control.name = 'untreated',
@@ -16,7 +16,7 @@ Xeva::plotPDX(xeva_sub, drug = 'paclitaxel',
 
 time_unified <- seq(0, 60, by=2)
 dat <- getExperiment(object=xeva_sub, patient.id=patient_ids[pidx],
-                     drug='paclitaxel', control.name='untreated')$batch
+                     drug=drug, control.name='untreated')$batch
 
 feats <- .getMetrics(dat, break.size=10, time_unified=time_unified, window_size=3)
 
@@ -25,9 +25,9 @@ time_breaks <- .getTimepoints(dat, break.size=10,
                               time_unified = time_unified)
 dat2 <- .getInterpolation(dat, time_unified)  %>%
   .normalizeVolume %>%
-  .fitSpline(., spar=0.4)
+  .fitSpline(., spar=0.3)
 
-.forceXevaPlot(dat2)
+.forceXevaPlot(dat2) + xlim(0,60)
 
 
 

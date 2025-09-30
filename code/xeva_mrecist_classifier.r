@@ -99,8 +99,8 @@ dfps <- lapply(features, function(i) i$dfps)
 library(glmnet)
 library(e1071)
 
-test_ds_i <- 'byl719'
-train_ds_i <- 'paclitaxel'
+test_ds_i <- 'paclitaxel'
+train_ds_i <- 'byl719'
 
 patterns <- c('^abc', '^dslope', '^trxslope', '^trxauc', '^inflectionsX1', '^inflectionsX2', '^trx_', '^trxCurvature', '^(min|mean)_')
 patterns <- c("^(abc|min_|mean_)", "^(abc|dslope|min_|mean_)", "^(abc|dslope|trxslope|min_|mean_)", "^(abc|dslope|trxslope|trxauc|min_|mean_)")
@@ -201,21 +201,23 @@ if(run_xgdboost){
   ext.confusion_matrix <- confusionMatrix(predictions_ext, ext_data$mrecist)
 }
 
-
-ctrl <- trainControl(method = "repeatedcv",
-                     number = 10,
-                     repeats = 5,
-                     verboseIter = FALSE)
-model_en_svm <- train(mrecist ~ ., data=train_data, method='svmLinear3',     # linear-kernel SVM with elastic NET regularizer
-                      trControl = ctrl)
-# model_radial_svm <- train(mrecist ~ ., data=train_data, method='svmRadial',  # RBF-kernel SVM with elastic NET regularizer
-#                         trControl = ctrl)
-# svm_grid <- expand.grid(degree = c(1, 2, 3), # Test different polynomial degrees
-#                         scale = c(0.01, 0.1), # Test different scale values
-#                         C = c(0.01, 0.1, 1, 10, 100)) # Test different cost values
-# model_poly_svm <- train(mrecist ~ ., data=train_data, method='svmPoly',     # polynomial-kernel SVM with elastic NET regularizer
-#                         trControl = ctrl,
-#                         tuneGrid = svm_grid)
+run_svm =FALSE
+if(run_svm){
+  ctrl <- trainControl(method = "repeatedcv",
+                       number = 10,
+                       repeats = 5,
+                       verboseIter = FALSE)
+  model_en_svm <- train(mrecist ~ ., data=train_data, method='svmLinear3',     # linear-kernel SVM with elastic NET regularizer
+                        trControl = ctrl)
+  # model_radial_svm <- train(mrecist ~ ., data=train_data, method='svmRadial',  # RBF-kernel SVM with elastic NET regularizer
+  #                         trControl = ctrl)
+  # svm_grid <- expand.grid(degree = c(1, 2, 3), # Test different polynomial degrees
+  #                         scale = c(0.01, 0.1), # Test different scale values
+  #                         C = c(0.01, 0.1, 1, 10, 100)) # Test different cost values
+  # model_poly_svm <- train(mrecist ~ ., data=train_data, method='svmPoly',     # polynomial-kernel SVM with elastic NET regularizer
+  #                         trControl = ctrl,
+  #                         tuneGrid = svm_grid)
+}
 }
 
 {
