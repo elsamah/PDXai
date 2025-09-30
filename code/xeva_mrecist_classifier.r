@@ -31,319 +31,9 @@ xeva_subs <- lapply(datasets, function(dsi){
 
 ###################
 #### FUNCTIONS ####
-.getTimepoints <- function(dat, breaks=5, break.size=NULL, time_unified=NULL){
-  # dat <- dfp_i
-  if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
-  
-  if(!is.null(break.size)){
-    cuts <- ggplot2::cut_width(time_unified, width=break.size, 
-                               boundary=min(time_unified))
-  } else {
-    cuts <- cut(time_unified, breaks=breaks)
-  }
-  numeric_values <- as.numeric(unlist(strsplit(
-    gsub("[\\(\\]\\[\\)]", "", levels(cuts), perl=T),
-    ","
-  )))
-  time_df <- as.data.frame(matrix(numeric_values, ncol = 2, byrow = TRUE)) %>%
-    magrittr::set_colnames(c("t1", "t2")) %>% 
-    magrittr::set_rownames(paste0("break", seq_along(levels(cuts))))
-  return(time_df)
-}
-
-.getInterpolation <- function(dat, time_unified=NULL){
-  if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
-  datl <- dat %>% 
-    group_split(exp.type)
-  names(datl) <- sapply(datl, function(i) unique(i$exp.type))
-  mean_interpolations <- datl %>%
-    lapply(., function(i){
-      approx(
-        x = i$time,
-        y = i$mean,
-        xout = time_unified
-      )$y
-    })
-  dat_interpolated <- data.frame("time"=time_unified,
-                                 "x1"=mean_interpolations[['control']],
-                                 "x2"=mean_interpolations[['treatment']])
-  return(dat_interpolated)
-}
-
-.getMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL, window_size=5, max.vol=2000){
-  # dat <- dfp_i
-  if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
-  if(!is.null(break.size) & !is.null(tbreaks)) {
-    warning("[tbreaks] and [break.size] were both given, only [break.size] will be use for creating timepoints")
-  }
-  time_breaks <- .getTimepoints(dat, break.size=break.size, breaks=tbreaks, 
-                                time_unified = time_unified)
-  dat2 <- .getInterpolation(dat, time_unified)  
-  
-  ## mRECIST notes:
-  # volume.change -  100*((v_t - V_ini)/V_ini) - volume change in proportion to its original size
-  # average.response - cumsum(volume.change)/seq_along(volume.change) - average volume change
-  # best.response - minimum volume.change observed; default min.time is 10
-  # best.response.time - time when best.response is found
-  # best.average.response - minimum average.response observed; default min.time is 10
-  # best.average.response.time - time when best.average.response is found
-  
-  # Note: x1=control, x2=treatment
-  .piecewise <- function(fun, dat2, time_breaks, ...){
-    piecewise_res <- apply(time_breaks, 1, function(tx){
-      # Compares x2 to x1
-      dat_t12 <-  dat2 %>%
-        dplyr::filter(time  > tx['t1'] &
-                        time <= tx['t2'])
-      fun(dat_t12, ...)    # abc [x2 - x1]
-    })
-    return(piecewise_res)
-  }
-  
-  .prependname <- function(v, prepend){
-    setNames(v, paste0(prepend, "_", names(v)))
-  }
-  
-  # piecewise metrics - Trx vs Ctrl lines
-  base_slope <- .get_slope(data.frame("time"=c(0, max(time_unified)),
-                                      "X"=c(0, max.vol)), 'X', rolling_window=F)
-  base_slope=1
-  abc_breaks <- .piecewise(.getABC, dat2=dat2, 
-                           time_breaks=time_breaks, normalize=T)
-  dslope_breaks <- .piecewise(.getDeltaSlope, dat2=dat2, 
-                              time_breaks=time_breaks, window_size=window_size,
-                              base_slope=base_slope)
-  
-  # piecewise metrics - Trx line only
-  trxslope_breaks <- .piecewise(.get_slope, dat2=dat2, 
-                                time_breaks=time_breaks, 
-                                xcols = "x2",
-                                window_size=window_size,
-                                base_slope=base_slope)
-  if(class(trxslope_breaks)[1] == 'list'){
-    max.len <- max(sapply(trxslope_breaks, length))
-    trxslope_breaks <- lapply(trxslope_breaks, function(i) {length(i) <- max.len; i}) %>%
-      do.call(cbind, .) %>%
-      magrittr::set_colnames(names(trxslope_breaks))
-  } 
-  trxslope_breaks <- colMeans(trxslope_breaks, na.rm=T)
-  trxauc_breaks <- .piecewise(.getABC, dat2=dat2, 
-                              time_breaks=time_breaks, 
-                              xcols = "x2", normalize=T)
-  inf_breaks <- .piecewise(.getInflection, dat2=dat2, 
-                           time_breaks=time_breaks)
-  break_idx <- which(colSums(is.na(dslope_breaks)) < 3)
-  
-  # overall curve metrics
-  inflections_full <- .getInflection(dat2)
-  dslope_full <- .getDeltaSlope(dat2, window_size = window_size, base_slope=base_slope)  # slope_x2  - slope_x1
-  trxslope_full <- .get_slope(dat2, xcols="x2", window_size = window_size, base_slope=base_slope) %>%
-    mean(., na.rm=T) %>% setNames("mean_trxslope")
-  vc_full <- .getmRecistMetrics(dat2)
-  
-  # Treatment - Baseline and Nadir [lowest tumor size]
-  trx_mrecist <- Xeva::mRECIST(time=dat2$time, volume = dat2$x2, min.time = 0, return.detail = T)
-  baseline_nadir <- c('initial_size'=dat2[1,'x2'],
-                      'nadir_size'=dat2[1,'x2'] + ((trx_mrecist$best.response/100) * dat2[1,'x2']),
-                      'nadir_change'=trx_mrecist$best.response,
-                      'nadir_time'=trx_mrecist$best.response.time)
-  nadir_idx <- which(dat2$time == baseline_nadir['nadir_time'])
-  
-  # # Growth and Regression Rate
-  # if(nadir_idx == 1) nadir_idx <- nadir_idx + 1
-  # trx_slope_t0         <- get_slope(dat=dat2[c(1:2),], 'x2')
-  # trx_slope_overall    <- get_slope(dat=dat2, 'x2') / trx_slope_t0
-  # trx_slope_t0_nadir   <- get_slope(dat = dat2[c(1:nadir_idx),], 'x2') / trx_slope_t0
-  # trx_slope_nadir_tmax <- get_slope(dat = dat2[c(nadir_idx:nrow(dat2)),], 'x2') / trx_slope_t0
-  # 
-  # max_idx <- max(which(rowSums(is.na(dat2)) == 0))
-  # comp_slope_t0_nadir   <- .getDeltaSlope(dat2[c(1:nadir_idx),], window_size = 3, 
-  #                                         comp_metric='diff', rolling_window=ifelse(nadir_idx > 3, T, F))
-  # comp_slope_nadir_tmax <- .getDeltaSlope(dat2[c(nadir_idx:nrow(dat2)),], window_size = 3, 
-  #                                         comp_metric='diff', rolling_window=ifelse(max_idx-nadir_idx > 3, T, F))
-  # rates <- c('trx_slope_t0'=trx_slope_t0, 'trx_slope'=trx_slope_overall, 
-  #            'trx_slope_t0_nadir'=trx_slope_t0_nadir, 'trx_slope_nadir_tmax'=trx_slope_nadir_tmax,
-  #            'comp_slope_t0_nadir'=comp_slope_t0_nadir['mean_slopediff'],
-  #            'comp_slope_nadir_tmax'=comp_slope_nadir_tmax['mean_slopediff'])
-  # 
-  # ## RECIST-derived metrics
-  # trx_max_vc_nadir_tmax <- max(trx_mrecist$volume.change[-c(1:nadir_idx)], na.rm=T)
-  # trx_doubling_time <- dat2$time[min(which(trx_mrecist$volume.change > 100))]
-  # recists <- c('trx_vchange_nadir_tmax'=trx_max_vc_nadir_tmax,
-  #              'trx_doubling_time'=trx_doubling_time)
-
-  # Second derivative curvature, kurtosis, skewness
-  library(pracma)
-  second_derivative <- round(diff(diff(dat2$x2)),3)
-  curvature_idx <- c("max"=which.max(second_derivative), "min"=which.min(second_derivative))
-  trx_curvatures <- c(unlist(dat2[curvature_idx['max'], c('time', 'x2')]),
-                      unlist(dat2[curvature_idx['min'], c('time', 'x2')])) %>%
-    setNames(paste0(c(rep("max", 2), rep("min",2)), "_", names(.)))
-  curves <- c('trx_skewness' = e1071::skewness(dat2$x2, na.rm=T),
-              'trx_kurtosis' = e1071::kurtosis(dat2$x2, na.rm=T))
-
-
-  # ## Discrete cosine transform and splines
-  # library(gsignal)
-  # idx <- which(is.na(dat2$x2))[1]-1
-  # n.coefs <- 5
-  # dct_coeffs <- gsignal::dct(dat2$x2[c(1:idx)])
-  # dct_coeffs <- setNames(dct_coeffs[1:n.coefs], paste0("DCT_", 1:n.coefs))
-  # # dct_coeffs[n.coefs:length(dct_coeffs)] <- 0
-  # # reconstructed_line <- gsignal::idct(dct_coeffs)
-  # # cor(dat2$x2[c(1:idx)], reconstructed_line)
-  # spline_fit <- smooth.spline(x = dat2$time[c(1:idx)], y=dat2$x2[c(1:idx)], df = 4)
-  # spline_params <- spline_fit$fit$coef 
-  
-  feature_mat <- c(.prependname(abc_breaks, "abc"), 
-                   .prependname(dslope_breaks['mean_slopediff',], "dslope"),
-                   .prependname(trxslope_breaks, "trxslope"),
-                   .prependname(trxauc_breaks, "trxauc"),
-                   .prependname(inf_breaks[1,], "inflectionsX1"), 
-                   .prependname(inf_breaks[2,], "inflectionsX2"),
-                   .prependname(inflections_full, "inflections"),
-                   
-                   .prependname(baseline_nadir, "trx"),
-                   # rates,
-                   # recists,
-                   .prependname(trx_curvatures, "trxCurvature"),
-                   curves,
-                   # .prependname(dct_coeffs, "trx"),
-                   
-                   dslope_full[1:2], 
-                   trxslope_full,
-                   vc_full)
-  feature_mat[is.na(feature_mat)] <- 0
-  return(feature_mat)
-}
-
-.getmRecistMetrics <- function(datx){
-  # datx <- dat2
-  r1 <- Xeva::mRECIST(time=datx$time, volume = datx$x1, return.detail = T)
-  r2 <- Xeva::mRECIST(time=datx$time, volume = datx$x2, return.detail = T)
-  
-  ## Smallest log2FC for x2/x1 VC: point where Treatment and Control is largest
-  r2vc <- r2$volume.change
-  r1vc <- r1$volume.change
-  minval <- abs(min(c(r2vc, r1vc), na.rm=T)) + 0.1
-  vc_fc <- log2((r2vc + minval)/(r1vc + minval))
-  min_fc_idx <- which.min(vc_fc)
-  max_time_idx <- max(which(rowSums(is.na(datx)) == 0))
-  
-  # vc = volume.change
-  # fc = log2(fold.change)
-  ret_dat <- c("min_vc_fc"=vc_fc[min_fc_idx],             # Smallest log2FC for x2/x1 VC
-               "min_vc_fc_time"=datx$time[min_fc_idx],    # Date corresponding to [min_vc_fc]
-               "min_vc_x2"=r2$volume.change[min_fc_idx],  # x2 normalized VC at min_vc_fc_time
-               "min_vc_x1"=r1$volume.change[min_fc_idx],  # x1 normalized VC at min_vc_fc_time
-               "min_vc_fc_timefrac"=round(min_fc_idx/max_time_idx,2)) # Date frac out of all comparable dates corresponding to [min_vc_fc]
-  
-  return(ret_dat)
-}
-
-.getInflection <- function(datx){
-  # set.seed(42)
-  # x <- 1:100
-  # y <- 10 * sin(x/10) + x/15 + rnorm(100, mean=0, sd=0.5)
-  # smoothed_y <- smooth.spline(x, y)$y
-  # first_der <- diff(smoothed_y)
-  # inflection_indices <- which(diff(sign(first_der)) != 0) + 2
-  # plot(x, smoothed_y)
-  # points(x[inflection_indices], smoothed_y[inflection_indices], col='red', pch=18)
-  inf_indices <- sapply(c("x2", "x1"), function(x){
-    first_der <- diff(datx[,x])
-    inflection_indices <- which(diff(sign(first_der)) != 0) + 1
-    # plot(datx[,'time'], datx[,x])
-    # points(datx[inflection_indices,'time'], 
-    #        datx[inflection_indices,x], col='red', pch=18)
-    
-    return(length(inflection_indices))
-  })
-  inf_indices
-}
-
-.getABC <- function(datx, xcols=c("x1", "x2"), normalize=F, max.vol=2000){
-  # datx <- dat2
-  ## Trapezoidal rule to calculate area between linearly interpolated curves
-  # y_diff <- abs(datx$x1 - datx$x2)
-  datx$x0 <- 0
-  if(length(xcols)==1){
-    xcols <- c('x0', xcols)
-    # datx$x0[which(is.na(datx[,xcols[2]]))] <- NA
-  }
-  .getauc <- function(datx, xcols){
-    y_diff <- (datx[,xcols[2]] - datx[,xcols[1]])
-    widths <- diff(datx$time)
-    avg_heights <- (y_diff[-length(y_diff)] + y_diff[-1]) / 2
-    auc_overlapping_area <- sum(avg_heights * widths, na.rm=T)
-    return(auc_overlapping_area)
-  }
-  auc_overlapping_area <- .getauc(datx, xcols)
-  
-  if(normalize) {
-    # datx$xmax <- NA
-    # datx$xmax[which(rowSums(is.na(datx[,xcols])) ==0)] <- max.vol
-    datx$xmax <- max.vol
-    max_auc <- .getauc(datx, c('x0', 'xmax'))
-    auc_overlapping_area <- auc_overlapping_area / max_auc
-  }
-  return(auc_overlapping_area)
-}
-
-.get_slope <- function(dat, xcols, rolling_window=TRUE, window_size=3, base_slope=1) {
-  .slope <- function(dat, xi){
-    # 'data' is a data frame for the current window
-    if(all(is.na(dat[,xi]))){
-      m <- NA
-    } else {
-      model_x <- lm(as.formula(paste0(xi, " ~ time")), data = as.data.frame(dat))
-      m <- round(coef(model_x)["time"],2)  
-    }
-    return(m)
-  }
-  
-  if(rolling_window){
-    slopes <- sapply(xcols, function(xi){
-      slope_x <- zoo::rollapply(dat, 
-                                width = window_size, 
-                                FUN = .slope, by.column = FALSE, 
-                                align = "right", xi=xi)
-      slope_x
-    })
-  } else {
-    slopes <- sapply(xcols, function(xi){
-      slope_x <- .slope(dat, xi=xi)
-      slope_x
-    })
-  }
-  slopes <- slopes / base_slope
-  return(slopes)
-}
-
-
-.getDeltaSlope <- function(datx, window_size=3, base_slope=1, comp_metric='diff', rolling_window=T){
-  # datx <- dat2
-  slopes <- .get_slope(datx, xcols=c('x1', 'x2'), rolling_window=rolling_window, 
-                       window_size=window_size, base_slope=base_slope)
-  
-  complete.idx <- which(rowSums(is.na(datx)) == 0)
-  if(class(slopes)[1]=='numeric') slopes <- magrittr::set_colnames(as.data.frame(t(slopes)), c('x1', 'x2'))
-  if (length(complete.idx)<=1){
-    res <- c("mean_slopediff"=NA,
-             "sd_slopediff"=NA,
-             "median_slopediff"=NA)
-  } else {
-    slope_diff <- if(comp_metric=='diff'){
-      apply(slopes, 1, diff) 
-    } else if(comp_metric=='fc') {
-      apply(slopes, 1, function(i) i['x2'] / i['x1']) 
-    }
-    res <- c("mean_slopediff"=mean(slope_diff, na.rm=T),
-             "sd_slopediff"=sd(slope_diff, na.rm=T),
-             "median_slopediff"=median(slope_diff, na.rm=T))
-  }
-  return(res)
-}
+source("~/git/PDXai/code/features_general.r")
+source("~/git/PDXai/code/features_magnitude.r")
+source("~/git/PDXai/code/features_slope.r")
 
 #############################
 #### Plot Single Patient ####
@@ -365,6 +55,7 @@ Xeva::plotPDX(xeva_subs$paclitaxel, drug = datasets$paclitaxel$drug,
 #### Create Feature Matrix ####
 # time_unified <- seq(0, max(sapply(dfps, function(i) max(i$time))), by=2)
 time_unified <- seq(0, 300, by=2)
+time_unified <- seq(0, 60, by=2)
 features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
   dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
     getExperiment(object=xeva_subs[[ds_i]], patient.id=patient.id,
@@ -394,7 +85,7 @@ features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
   feature_mat2 <- sapply(dfps, function(dfp_i){
     print(i)
     i <<- i + 1
-    .getMetrics(dfp_i, break.size=20, time_unified=time_unified, window_size=3)
+    .getMetrics(dfp_i, break.size=10, time_unified=time_unified, window_size=4)
   })
   feature_mat <- rbind(feature_mat1, feature_mat2)
   feature_mat <- feature_mat2
@@ -415,6 +106,7 @@ patterns <- c('^abc', '^dslope', '^trxslope', '^trxauc', '^inflectionsX1', '^inf
 patterns <- c("^(abc|min_|mean_)", "^(abc|dslope|min_|mean_)", "^(abc|dslope|trxslope|min_|mean_)", "^(abc|dslope|trxslope|trxauc|min_|mean_)")
 patterns <- c("^(abc|dslope|trxslope|trxauc|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trxCurvature|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trx_|trxCurvature|min_|mean_)")
 patterns <- "^(abc|dslope|trxslope|trxauc|min_|mean_)"
+patterns <- c("*")
 V <- lapply(patterns, function(pattern){
 data <- as.data.frame(t(feature_mats[[train_ds_i]]))
 {
@@ -473,11 +165,11 @@ model_rf <- train(mrecist ~ ., data = train_data, method = "rf",             # R
 
 run_xgdboost = FALSE
 if(run_xgdboost){
-  dtrain <- xgb.DMatrix(data = as.matrix(dplyr::select(train_data, -mrecist)), 
+  dtrain <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(train_data, -mrecist)), 
                         label = as.integer(dplyr::pull(train_data, mrecist))-1)
-  dtest <- xgb.DMatrix(data = as.matrix(dplyr::select(test_data, -mrecist)), 
+  dtest <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(test_data, -mrecist)), 
                         label = as.integer(dplyr::pull(test_data, mrecist))-1)
-  dext.test <- xgb.DMatrix(data = as.matrix(dplyr::select(ext_data, -mrecist)), 
+  dext.test <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(ext_data, -mrecist)), 
                        label = as.integer(dplyr::pull(ext_data, mrecist))-1)
   
   
@@ -492,19 +184,21 @@ if(run_xgdboost){
   )
   
   # Train the model
-  bst_model <- xgb.train(
+  bst_model <- xgboost::xgb.train(
     params = params,
     data = dtrain,
     nrounds = 50, # Number of boosting rounds
     watchlist = list(train = dtrain, test = dtest) # For evaluation during training
   )
-  predictions <- t(matrix(predict(bst_model, dtest), byrow = T, ncol=4))
-  pred_labels <- max.col(t(predictions)) - 1 # Use max.col and adjust for 0-based indexing
-  confusion_matrix <- confusionMatrix(factor(levels(test_data$mrecist)[pred_labels+1]), test_data$mrecist)
+  predictions_prob <- t(matrix(predict(bst_model, dtest), byrow = T, ncol=4))
+  pred_labels <- max.col(t(predictions_prob)) - 1 # Use max.col and adjust for 0-based indexing
+  predictions <- factor(levels(test_data$mrecist)[pred_labels+1])
+  confusion_matrix <- confusionMatrix(predictions, test_data$mrecist)
   
   ext.predictions <- t(matrix(predict(bst_model, dext.test), byrow = T, ncol=4))
   ext.pred_labels <- max.col(t(ext.predictions)) - 1 # Use max.col and adjust for 0-based indexing
-  ext.confusion_matrix <- confusionMatrix(factor(levels(ext_data$mrecist)[ext.pred_labels+1]), ext_data$mrecist)
+  predictions_ext <- factor(levels(ext_data$mrecist)[ext.pred_labels+1])
+  ext.confusion_matrix <- confusionMatrix(predictions_ext, ext_data$mrecist)
 }
 
 
