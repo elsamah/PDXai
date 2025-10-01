@@ -152,118 +152,17 @@ ext.mrfun.predictions <- sapply(dfps[[test_ds_i]][rownames(ext_data)], function(
   mRECIST(time = il[['treatment']]$time, volume = il[['treatment']]$mean, min.time = 0, return.detail = F)
 }) %>% factor(., levels=levels(ext_data$mrecist))
 
+method='lda'
+model <- train_model(train_data, test_data, method=method)
+get_confusion_matrix(model, test_data, method=method)
+get_confusion_matrix(model, ext_data, method=method)
 
-# Random Forest classifier
-run_rf <- FALSE
-if(run_rf){
-  rf_grid <- expand.grid(mtry = c(2, 4, 6, 8, 10))
-  ctrl <- trainControl(method = "repeatedcv",
-                       number = 10, # 10-fold cross-validation
-                       repeats = 3, # Repeat 3 times
-                       classProbs = TRUE)
-  model_rf <- train(mrecist ~ ., data = train_data, method = "rf",             # Random Forest classifier
-                    trControl = ctrl,
-                    tuneGrid = rf_grid)
-  model <- model_rf # model_rf # model_en_svm #
-}
+factor(ext_data$mrecist) %>% levels
 
-run_mlogr <- FALSE
-if(run_mlogr){
-  model_mlr <- train(mrecist ~ ., data = train_data,method = "multinom",        # Multinomial Logistic Regression
-                     trControl = ctrl)
-  model <- model_mlr
-}
-
-run_lda <- FALSE
-if(run_lda){
-  model_lda <- train(mrecist ~ ., data = train_data, method = "lda",             # Linear Discriminant Analysis
-                     trControl = ctrl)
-  model <- model_lda # model_rf # model_en_svm #
-}
-
-run_nnet <- TRUE
-if(run_nnet){
-  nnet_grid <- expand.grid(size = c(3, 5, 7, 9),    # Number of hidden units
-                           decay = c(0.001, 0.01, 0.1)) # Weight decay (regularization)
-  
-  model_nnet <- train(mrecist ~ .,  data = train_data,  method = "nnet",             # Neural Network
-                      trControl = ctrl,
-                      tuneGrid = nnet_grid,
-                      # Optional: Set max number of iterations to ensure convergence
-                      # Increase 'maxit' if you encounter convergence warnings
-                      maxit = 1000, 
-                      # Optional: Set 'trace=FALSE' to suppress training output
-                      trace = FALSE)
-  model <- model_nnet
-}
-
-run_xgdboost = FALSE
-if(run_xgdboost){
-  dtrain <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(train_data, -mrecist)), 
-                        label = as.integer(dplyr::pull(train_data, mrecist))-1)
-  dtest <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(test_data, -mrecist)), 
-                        label = as.integer(dplyr::pull(test_data, mrecist))-1)
-  dext.test <- xgboost::xgb.DMatrix(data = as.matrix(dplyr::select(ext_data, -mrecist)), 
-                       label = as.integer(dplyr::pull(ext_data, mrecist))-1)
-  
-  
-  params <- list(
-    objective = "multi:softprob", # Multi-class classification
-    eval_metric = "mlogloss",     # Multi-class logloss
-    num_class = 4,                # Number of classes
-    eta = 0.1,                    # Learning rate
-    max_depth = 4,                # Maximum depth of a tree
-    subsample = 0.8,              # Subsample ratio of the training instance
-    colsample_bytree = 0.8        # Subsample ratio of columns when constructing each tree
-  )
-  
-  # Train the model
-  bst_model <- xgboost::xgb.train(
-    params = params,
-    data = dtrain,
-    nrounds = 50, # Number of boosting rounds
-    watchlist = list(train = dtrain, test = dtest) # For evaluation during training
-  )
-  predictions_prob <- t(matrix(predict(bst_model, dtest), byrow = T, ncol=4))
-  pred_labels <- max.col(t(predictions_prob)) - 1 # Use max.col and adjust for 0-based indexing
-  predictions <- factor(levels(test_data$mrecist)[pred_labels+1])
-  confusion_matrix <- confusionMatrix(predictions, test_data$mrecist)
-  
-  ext.predictions <- t(matrix(predict(bst_model, dext.test), byrow = T, ncol=4))
-  ext.pred_labels <- max.col(t(ext.predictions)) - 1 # Use max.col and adjust for 0-based indexing
-  predictions_ext <- factor(levels(ext_data$mrecist)[ext.pred_labels+1])
-  ext.confusion_matrix <- confusionMatrix(predictions_ext, ext_data$mrecist)
-}
-
-run_svm =FALSE
-if(run_svm){
-  ctrl <- trainControl(method = "repeatedcv",
-                       number = 10,
-                       repeats = 5,
-                       verboseIter = FALSE)
-  model_en_svm <- train(mrecist ~ ., data=train_data, method='svmLinear3',     # linear-kernel SVM with elastic NET regularizer
-                        trControl = ctrl)
-  # model_radial_svm <- train(mrecist ~ ., data=train_data, method='svmRadial',  # RBF-kernel SVM with elastic NET regularizer
-  #                         trControl = ctrl)
-  # svm_grid <- expand.grid(degree = c(1, 2, 3), # Test different polynomial degrees
-  #                         scale = c(0.01, 0.1), # Test different scale values
-  #                         C = c(0.01, 0.1, 1, 10, 100)) # Test different cost values
-  # model_poly_svm <- train(mrecist ~ ., data=train_data, method='svmPoly',     # polynomial-kernel SVM with elastic NET regularizer
-  #                         trControl = ctrl,
-  #                         tuneGrid = svm_grid)
-}
-}
-
-{
-# model <- model_lda # model_rf # model_en_svm #
-predictions <- predict(model, newdata = test_data)
-predictions_ext <- predict(model, newdata = ext_data)
-
-confusion_matrix <- confusionMatrix(predictions, (test_data$mrecist))
-ext.confusion_matrix <- confusionMatrix(predictions_ext, (ext_data$mrecist))
+confusion_matrix <- get_confusion_matrix(model, test_data, method=method)$confusion
+ext.confusion_matrix <- get_confusion_matrix(model, ext_data, method=method)$confusion
 mrfun.confusion_matrix <- confusionMatrix(mrfun.predictions, test_data$mrecist)
 ext.mrfun.confusion_matrix <- confusionMatrix(ext.mrfun.predictions, ext_data$mrecist)
-}
 
 c(confusion_matrix$byClass[,'F1'],
   ext.confusion_matrix$byClass[,'F1'],
