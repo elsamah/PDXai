@@ -102,75 +102,51 @@ library(e1071)
 test_ds_i <- 'paclitaxel'
 train_ds_i <- 'byl719'
 
-patterns <- c('^abc', '^dslope', '^trxslope', '^trxauc', '^inflectionsX1', '^inflectionsX2', '^trx_', '^trxCurvature', '^(min|mean)_')
-patterns <- c("^(abc|min_|mean_)", "^(abc|dslope|min_|mean_)", "^(abc|dslope|trxslope|min_|mean_)", "^(abc|dslope|trxslope|trxauc|min_|mean_)")
-patterns <- c("^(abc|dslope|trxslope|trxauc|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trxCurvature|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trx_|trxCurvature|min_|mean_)")
-patterns <- "^(abc|dslope|trxslope|trxauc|min_|mean_)"
+# patterns <- c('^abc', '^dslope', '^trxslope', '^trxauc', '^inflectionsX1', '^inflectionsX2', '^trx_', '^trxCurvature', '^(min|mean)_')
+# patterns <- c("^(abc|min_|mean_)", "^(abc|dslope|min_|mean_)", "^(abc|dslope|trxslope|min_|mean_)", "^(abc|dslope|trxslope|trxauc|min_|mean_)")
+# patterns <- c("^(abc|dslope|trxslope|trxauc|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trxCurvature|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trx_|trxCurvature|min_|mean_)")
+# patterns <- "^(abc|dslope|trxslope|trxauc|min_|mean_)"
 patterns <- c("*")
+## Debug, iterate through all the different feature extraction patterns
 V <- lapply(patterns, function(pattern){
-data <- as.data.frame(t(feature_mats[[train_ds_i]]))
-{
-col_idx <- grep(pattern, colnames(data), ignore.case = T)
-data <- data[,col_idx]
-rownames(data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(data))
-data[is.na(data)] <- 0
-data[is.infinite(as.matrix(data)) & data < 0] <- -1000
-data[is.infinite(as.matrix(data)) & data> 0] <- 1000
-truthdf <- datasets[[train_ds_i]]$classification
-data$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(data)])
+  ## Assemble your datasets
+  data <- as.data.frame(t(feature_mats[[train_ds_i]]))
+  ext_data <- as.data.frame(t(feature_mats[[test_ds_i]]))
+  col_idx <- grep(pattern, colnames(data), ignore.case = T)   # Prune number of features to use
+  data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]]$classification)
+  ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]]$classification)
+
+  ## Split training data into 80/20 split
+  set.seed(123)
+  train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)
+  train_data <- data[train_index, ]
+  test_data <- data[-train_index, ]
+
+  ## Train ML classifier
+  methods <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
+               'polysvm', 'nnet', 'xgboost')
+  method='xgboost'
+  model <- train_model(train_data, test_data, method=method)
   
-# t_data<- apply(rbind(data, ext_data), 2, scale)
-# data <- t_data[c(1:nrow(data)),] %>%
-#   magrittr::set_rownames(rownames(data)) %>%
-#   as.data.frame
-# ext_data <- t_data[-c(1:nrow(data)),] %>%
-#   magrittr::set_rownames(rownames(ext_data)) %>%
-#   as.data.frame
-
-ext_data <- as.data.frame(t(feature_mats[[test_ds_i]]))
-rownames(ext_data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(ext_data))
-ext_data <- ext_data[,col_idx]
-ext_data[is.na(ext_data)] <- 0
-ext_data[is.infinite(as.matrix(ext_data)) & ext_data < 0] <- -1000
-ext_data[is.infinite(as.matrix(ext_data)) & ext_data> 0] <- 1000
-truthdf <- datasets[[test_ds_i]]$classification
-ext_data$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(ext_data)])
-}
-
-# K-fold train/test split
-{
-set.seed(123)
-train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)
-train_data <- data[train_index, ]
-test_data <- data[-train_index, ]
-
-methods <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
-             'polysvm', 'nnet', 'xgboost')
-method='xgboost'
-model <- train_model(train_data, test_data, method=method)
-get_confusion_matrix(model, test_data, method=method)$confusion$byClass[,'F1']
-get_confusion_matrix(model, ext_data, method=method)$confusion$byClass[,'F1']
-
-confusion_matrix <- get_confusion_matrix(model, test_data, method=method)$confusion
-ext.confusion_matrix <- get_confusion_matrix(model, ext_data, method=method)$confusion
-mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
-ext.mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
-
-c(confusion_matrix$byClass[,'F1'],
-  ext.confusion_matrix$byClass[,'F1'],
-  mrfun.confusion_matrix$byClass[,'F1'],
-  ext.mrfun.confusion_matrix$byClass[,'F1'])
-}
+  ## Report the performance metrics for our classifier and mRECIST
+  tdata_f1 <- get_confusion_matrix(model, test_data, method=method)$confusion$byClass[,'F1']
+  edata_f1 <- get_confusion_matrix(model, ext_data, method=method)$confusion$byClass[,'F1']
+  tdata_mr_f1 <- mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
+  edata_mr_f1 <- ext.mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
+  
+  c(tdata_f1, edata_f1,
+    tdata_mr_f1, edata_mr_f1)
 })
+
 
 sapply(V, as.matrix) %>% round(., 3) %>%
   write.table(., sep=",", quote=F, row.names = F)
 
-rbind(confusion_matrix$overall,
-      ext.confusion_matrix$overall,
-      mrfun.confusion_matrix$overall) %>%
-  as.data.frame %>% 
-  magrittr::set_rownames(c("k-fold.test", "ext-drug.test", "mRECIST"))
+# rbind(confusion_matrix$overall,
+#       ext.confusion_matrix$overall,
+#       mrfun.confusion_matrix$overall) %>%
+#   as.data.frame %>% 
+#   magrittr::set_rownames(c("k-fold.test", "ext-drug.test", "mRECIST"))
 
 
 ############################################

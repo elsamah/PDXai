@@ -146,7 +146,7 @@ get_confusion_matrix <- function(model, test_data, method=NA){
   message("Training a Multinomial Logistic Regression classifier")
   
   # Multinomial Logistic Regression
-  model_mlr <- train(mrecist ~ ., data = train_data,method = "multinom",        
+  model_mlr <- train(mrecist ~ ., data = train_data, method = "multinom",        
                      trControl = ctrl)
   return(model_mlr)
 }

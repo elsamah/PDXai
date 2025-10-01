@@ -83,7 +83,7 @@
 
 .get_second_der <- function(datx, xcols='x2', run_n=2){
   # datx <- dat2
-  require(pracma)
+  # require(pracma)
   second_derivative <- diff(diff(datx[,xcols]))
   secder_stand <- scale(second_derivative)
   val <- min(2, quantile(abs(secder_stand), 0.95, na.rm=T))

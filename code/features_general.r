@@ -38,17 +38,6 @@
   return(dat_interpolated)
 }
 
-.piecewise <- function(fun, dat2, time_breaks, ...){
-  piecewise_res <- apply(time_breaks, 1, function(tx){
-    # Compares x2 to x1
-    dat_t12 <-  dat2 %>%
-      dplyr::filter(time  > tx['t1'] &
-                      time <= tx['t2'])
-    fun(dat_t12, ...)    # abc [x2 - x1]
-  })
-  return(piecewise_res)
-}
-
 .normalizeVolume <- function(dat2, xcols=c('x1', 'x2'), 
                              ref_sample='x1', zero.out=TRUE){
   # xcols <- setdiff(colnames(dat2), "time")
@@ -88,6 +77,32 @@
                     gsub("x2", "treatment", .))
   Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
 }
+
+.validateData <- function(dat, truthdf, na.val=0, max_noninf=1000){
+  # dat <- ext_data[,col_idx]
+  # rownames(data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(data))
+  dat[is.na(dat)] <- na.val
+  if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
+  if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
+  dat[is.infinite(as.matrix(dat)) & dat < 0] <- (-1 * max_noninf)
+  dat[is.infinite(as.matrix(dat)) & dat> 0] <- (1 * max_noninf)
+  
+  # truthdf <- datasets[[train_ds_i]]$classification
+  dat$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(dat)])
+  return(dat)
+}
+
+.piecewise <- function(fun, dat2, time_breaks, ...){
+  piecewise_res <- apply(time_breaks, 1, function(tx){
+    # Compares x2 to x1
+    dat_t12 <-  dat2 %>%
+      dplyr::filter(time  > tx['t1'] &
+                      time <= tx['t2'])
+    fun(dat_t12, ...)    # abc [x2 - x1]
+  })
+  return(piecewise_res)
+}
+
 
 ## mRECIST notes:
 # volume.change -  100*((v_t - V_ini)/V_ini) - volume change in proportion to its original size
@@ -151,6 +166,7 @@
   #--- f) nadir features ----
   baseline_nadir <- .getNadirMetrics(dat2)
   
+  #--- Assembl ----
   feature_mat <- c(abc_breaks, abc_breaks_trx, abc_overall,
                    slope_breaks_trx, slope_overall_trx,
                    dslope_breaks, dslope_overall,

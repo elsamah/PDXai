@@ -20,12 +20,12 @@ dat <- getExperiment(object=xeva_sub, patient.id=patient_ids[pidx],
 
 feats <- .getMetrics(dat, break.size=10, time_unified=time_unified, window_size=3)
 
-
+#-------
 time_breaks <- .getTimepoints(dat, break.size=10, 
                               time_unified = time_unified)
 dat2 <- .getInterpolation(dat, time_unified)  %>%
   .normalizeVolume %>%
-  .fitSpline(., spar=0.3)
+  .fitSpline(., spar=0.4)
 
 .forceXevaPlot(dat2) + xlim(0,60)
 
@@ -36,7 +36,6 @@ dat2 <- .getInterpolation(dat, time_unified)  %>%
 
 #--- a) AUC / ABC ----
 # piecewise metrics - Trx vs Ctrl lines
-.getABC(datx=dat2, xcols='x1')
 abc_breaks <- .piecewise(.getABC, dat2=dat2, xcols='x1',
                          time_breaks=time_breaks)
 abc_breaks_ctrl <- .piecewise(.getABC, dat2=dat2, xcols='x2',
