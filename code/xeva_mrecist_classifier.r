@@ -154,14 +154,48 @@ ext.mrfun.predictions <- sapply(dfps[[test_ds_i]][rownames(ext_data)], function(
 
 
 # Random Forest classifier
-rf_grid <- expand.grid(mtry = c(2, 4, 6, 8, 10))
-ctrl <- trainControl(method = "repeatedcv",
-                     number = 10, # 10-fold cross-validation
-                     repeats = 3, # Repeat 3 times
-                     classProbs = TRUE)
-model_rf <- train(mrecist ~ ., data = train_data, method = "rf",             # Random Forest classifier
-                  trControl = ctrl,
-                  tuneGrid = rf_grid)
+run_rf <- FALSE
+if(run_rf){
+  rf_grid <- expand.grid(mtry = c(2, 4, 6, 8, 10))
+  ctrl <- trainControl(method = "repeatedcv",
+                       number = 10, # 10-fold cross-validation
+                       repeats = 3, # Repeat 3 times
+                       classProbs = TRUE)
+  model_rf <- train(mrecist ~ ., data = train_data, method = "rf",             # Random Forest classifier
+                    trControl = ctrl,
+                    tuneGrid = rf_grid)
+  model <- model_rf # model_rf # model_en_svm #
+}
+
+run_mlogr <- FALSE
+if(run_mlogr){
+  model_mlr <- train(mrecist ~ ., data = train_data,method = "multinom",        # Multinomial Logistic Regression
+                     trControl = ctrl)
+  model <- model_mlr
+}
+
+run_lda <- FALSE
+if(run_lda){
+  model_lda <- train(mrecist ~ ., data = train_data, method = "lda",             # Linear Discriminant Analysis
+                     trControl = ctrl)
+  model <- model_lda # model_rf # model_en_svm #
+}
+
+run_nnet <- TRUE
+if(run_nnet){
+  nnet_grid <- expand.grid(size = c(3, 5, 7, 9),    # Number of hidden units
+                           decay = c(0.001, 0.01, 0.1)) # Weight decay (regularization)
+  
+  model_nnet <- train(mrecist ~ .,  data = train_data,  method = "nnet",             # Neural Network
+                      trControl = ctrl,
+                      tuneGrid = nnet_grid,
+                      # Optional: Set max number of iterations to ensure convergence
+                      # Increase 'maxit' if you encounter convergence warnings
+                      maxit = 1000, 
+                      # Optional: Set 'trace=FALSE' to suppress training output
+                      trace = FALSE)
+  model <- model_nnet
+}
 
 run_xgdboost = FALSE
 if(run_xgdboost){
@@ -221,7 +255,7 @@ if(run_svm){
 }
 
 {
-model <- model_rf # model_rf # model_en_svm #
+# model <- model_lda # model_rf # model_en_svm #
 predictions <- predict(model, newdata = test_data)
 predictions_ext <- predict(model, newdata = ext_data)
 
