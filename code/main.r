@@ -7,6 +7,8 @@ library(openxlsx)
 #ML Tools
 library(caret)
 library(randomForest)
+library(glmnet)
+library(e1071)
 
 xeva <- readRDS("~/Downloads/Xeva_PDXE.rds")
 patient_ids <- readRDS("~/Downloads/Xeva_PDXE_patientid.rds")
@@ -34,6 +36,7 @@ xeva_subs <- lapply(datasets, function(dsi){
 source("~/git/PDXai/code/features_general.r")
 source("~/git/PDXai/code/features_magnitude.r")
 source("~/git/PDXai/code/features_slope.r")
+source("~/git/PDXai/code/classifier.r")
 
 #############################
 #### Plot Single Patient ####
@@ -54,7 +57,6 @@ Xeva::plotPDX(xeva_subs$paclitaxel, drug = datasets$paclitaxel$drug,
 ###############################
 #### Create Feature Matrix ####
 # time_unified <- seq(0, max(sapply(dfps, function(i) max(i$time))), by=2)
-time_unified <- seq(0, 300, by=2)
 time_unified <- seq(0, 60, by=2)
 features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
   dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
@@ -94,11 +96,8 @@ features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
 feature_mats <- lapply(features, function(i) i$feature_mat)
 dfps <- lapply(features, function(i) i$dfps)
 
-#############################
-#### Train RF Classifier ####
-library(glmnet)
-library(e1071)
-
+##########################
+#### Train Classifier ####
 test_ds_i <- 'paclitaxel'
 train_ds_i <- 'byl719'
 
@@ -215,43 +214,3 @@ ggplot(dat, aes(x=Feature, y=F1, color=RECIST, group=RECIST)) +
   theme(axis.text.x = element_text(angle=90, hjust=1)) +
   labs(title="External dataset predictions",
        subtitle="Trained on 80% paclitaxel, tested on BYL719 (n=134)")
-##########################
-#### Unused FUNCTIONS ####
-.compareConcavity <- function(datx){
-  polycurves <- sapply(c("x2", "x1"), function(xi){
-    daty <- data.frame("time"=x, "x2"=smoothed_y)
-    tryCatch({
-      model_x <- lm(as.formula(paste0(xi, " ~ poly(time, 3)")), data = daty)
-      coefs <- unname(model_x$coefficients)
-      second_deriv <- 2 * coefs[3] + 6 * coefs[4] * daty$time
-      second_deriv
-    }, error=function(e){NA})
-  })
-  polycurves <- as.data.frame(polycurves)
-  polycurves$time <- datx$time
-  polycurves <- data.frame(time=daty$time, x2=second_deriv)
-  plot(polycurves$time, polycurves$x2)
-  return(polycurv_x)
-}
-
-.findIntersect(datx){
-  # datx <- dat2
-  find_intersection <- function(t) {
-    f_x1(t) - f_x2(t)
-  }
-  intersection_time <- uniroot(find_intersection, interval = c(10, 12))$root
-}
-
-
-
-#--- Plot all controls ----
-dfp <- lapply(seq_along(dfps), function(i){
-  dfps[[i]] %>% 
-    dplyr::filter(exp.type == 'control') %>%
-    dplyr::mutate(exp.type = paste0("control", i))
-}) %>%
-  do.call(rbind, .)
-ggplot(dfp, aes(x=time, y=mean, col=exp.type, fil=exp.type))  + 
-  geom_line() +
-  geom_point() +
-  cowplot::theme_cowplot()
