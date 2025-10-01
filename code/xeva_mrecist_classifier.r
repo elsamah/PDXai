@@ -143,31 +143,24 @@ set.seed(123)
 train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)
 train_data <- data[train_index, ]
 test_data <- data[-train_index, ]
-mrfun.predictions <- sapply(dfps[[train_ds_i]][rownames(test_data)], function(i) {
-  il <- split(i, f=i$exp.type)
-  mRECIST(time = il[['treatment']]$time, volume = il[['treatment']]$mean, min.time = 0, return.detail = F)
-}) %>% factor(., levels=levels(data$mrecist))
-ext.mrfun.predictions <- sapply(dfps[[test_ds_i]][rownames(ext_data)], function(i) {
-  il <- split(i, f=i$exp.type)
-  mRECIST(time = il[['treatment']]$time, volume = il[['treatment']]$mean, min.time = 0, return.detail = F)
-}) %>% factor(., levels=levels(ext_data$mrecist))
 
-method='lda'
+methods <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
+             'polysvm', 'nnet', 'xgboost')
+method='xgboost'
 model <- train_model(train_data, test_data, method=method)
-get_confusion_matrix(model, test_data, method=method)
-get_confusion_matrix(model, ext_data, method=method)
-
-factor(ext_data$mrecist) %>% levels
+get_confusion_matrix(model, test_data, method=method)$confusion$byClass[,'F1']
+get_confusion_matrix(model, ext_data, method=method)$confusion$byClass[,'F1']
 
 confusion_matrix <- get_confusion_matrix(model, test_data, method=method)$confusion
 ext.confusion_matrix <- get_confusion_matrix(model, ext_data, method=method)$confusion
-mrfun.confusion_matrix <- confusionMatrix(mrfun.predictions, test_data$mrecist)
-ext.mrfun.confusion_matrix <- confusionMatrix(ext.mrfun.predictions, ext_data$mrecist)
+mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
+ext.mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
 
 c(confusion_matrix$byClass[,'F1'],
   ext.confusion_matrix$byClass[,'F1'],
   mrfun.confusion_matrix$byClass[,'F1'],
   ext.mrfun.confusion_matrix$byClass[,'F1'])
+}
 })
 
 sapply(V, as.matrix) %>% round(., 3) %>%

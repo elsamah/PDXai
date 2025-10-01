@@ -12,7 +12,7 @@ train_model <- function(train_data, method, test_data=NULL, ctrl=NULL, ...){
                   "rf"=.rf(train_data, ctrl, ...),
                   "multilogr"=.multilogr(train_data, ctrl),
                   "lda"=.lda(train_data, ctrl),
-                  "ensvm"=.svm(train_data, ctrl, "svmLinear3"),
+                  "ensvm"=.svm(train_data, ctrl, "svmLinear3",),
                   "rbfsvm"=.svm(train_data, ctrl, "svmRadial"),
                   "polysvm"=.svm(train_data, ctrl, "svmPoly", ...),
                   "nnet"=.nnet(train_data, ctrl, ...),
@@ -40,6 +40,17 @@ train_model <- function(train_data, method, test_data=NULL, ctrl=NULL, ...){
   )
   }
   return(check)
+}
+
+get_mrecist_confusion_matrix <- function(dfps_i, test_data){
+  # dfps_i <- dfps[[train_ds_i]]
+  predictions <- sapply(dfps_i[rownames(test_data)], function(i) {
+    il <- split(i, f=i$exp.type)
+    mRECIST(time = il[['treatment']]$time, volume = il[['treatment']]$mean, min.time = 0, return.detail = F)
+  }) %>% factor(., levels=c("CR", "PD","PR","SD"))#levels(data$mrecist))
+  
+  confusion_matrix <- confusionMatrix(predictions, test_data$mrecist)
+  return(list("confusion"=confusion_matrix, "predictions"=predictions))
 }
 
 get_confusion_matrix <- function(model, test_data, method=NA){
@@ -107,7 +118,7 @@ get_confusion_matrix <- function(model, test_data, method=NA){
   return(xgb_model)
 }
 
-.svm <- function(train_data, ctrl, method='svmLinear3', tuneGrid=NA){
+.svm <- function(train_data, ctrl, method='svmLinear3', tuneGrid=NA,...){
   switch(method,
          "svmLinear3"=message("Training an Linear SVM with elastic net..."),
          "svmRadial"=message("Training a Radial Basis Function SVM..."),
