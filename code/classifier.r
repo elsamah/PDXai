@@ -99,7 +99,7 @@ log_nonmatching_preds <- function(pred, data, datasetid){
   
   model_nnet <- train(mrecist ~ .,  data = train_data,  method = "nnet",
                       trControl = ctrl,
-                      tuneGrid = nnet_grid,
+                      tuneGrid = tuneGrid,
                       maxit = 1000, 
                       trace = FALSE)
   return(model_nnet)
