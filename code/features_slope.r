@@ -84,31 +84,37 @@
 .get_second_der <- function(datx, xcols='x2', run_n=2){
   # datx <- dat2
   # require(pracma)
-  second_derivative <- diff(diff(datx[,xcols]))
-  secder_stand <- scale(second_derivative)
-  val <- min(2, quantile(abs(secder_stand), 0.95, na.rm=T))
-  idx <- which(abs(secder_stand) >= val)
-  
-  
-  # Split into continuous run segments
-  # idx <- c(4,5,6,8, 9,15,16) => c(4,5,6,8, 9) & c(15,16)
-  segment_breaks <- which(diff(idx) > run_n) + 1 
-  segments_list <- split(idx, cumsum(seq_along(idx) %in% segment_breaks))
-  segment_idx <- sapply(segments_list, function(i) ceiling(median(i)))
-  rapid_secder <- secder_stand[segment_idx]
-  
-  
-  growth_idx <- rapid_secder>0
-  growth_cnts <- as.vector(table(factor(growth_idx, levels=c(TRUE, FALSE))))
-  res <- setNames(growth_cnts, c('rapid_growth_n', 'rapid_shrink_n'))
-  
-  max_growth_idx <- which(growth_idx & which.max(rapid_secder))[1]
-  max_shrink_idx <- which(!growth_idx & which.max(-1*rapid_secder))[1]
-  
-  res <- c(res,
-           c('max_growth'=rapid_secder[ifelse(length(max_growth_idx)==0, NA,max_growth_idx)],
-             'max_shrink'=rapid_secder[ifelse(length(max_shrink_idx)==0, NA,max_shrink_idx)]))
-    # times <- datx$time[segment_idx-1]
+  if(sum(!is.na(datx[,xcols])) > 4){
+    second_derivative <- diff(diff(datx[,xcols]))
+    secder_stand <- scale(second_derivative)
+    val <- min(2, quantile(abs(secder_stand), 0.95, na.rm=T))
+    idx <- which(abs(secder_stand) >= val)
+    
+    
+    # Split into continuous run segments
+    # idx <- c(4,5,6,8, 9,15,16) => c(4,5,6,8, 9) & c(15,16)
+    segment_breaks <- which(diff(idx) > run_n) + 1 
+    segments_list <- split(idx, cumsum(seq_along(idx) %in% segment_breaks))
+    segment_idx <- sapply(segments_list, function(i) ceiling(median(i)))
+    rapid_secder <- secder_stand[segment_idx]
+    
+    
+    growth_idx <- rapid_secder>0
+    growth_cnts <- as.vector(table(factor(growth_idx, levels=c(TRUE, FALSE))))
+    res <- setNames(growth_cnts, c('rapid_growth_n', 'rapid_shrink_n'))
+    
+    max_growth_idx <- which(growth_idx & which.max(rapid_secder))[1]
+    max_shrink_idx <- which(!growth_idx & which.max(-1*rapid_secder))[1]
+    
+    res <- c(res,
+             c('max_growth'=rapid_secder[ifelse(length(max_growth_idx)==0, NA,max_growth_idx)],
+               'max_shrink'=rapid_secder[ifelse(length(max_shrink_idx)==0, NA,max_shrink_idx)]))
+  } else {
+    res <- setNames(c(0, 0, 0, 0),
+                    c('rapid_growth_n', 'rapid_shrink_n', 
+                      'max_growth', 'max_shrink'))
+  }
+  # times <- datx$time[segment_idx-1]
   # rapid_times <- setNames(ifelse(growth_idx, 1, -1) * times, rep('rapid_times', length(times)))
   
   return(res)

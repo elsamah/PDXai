@@ -78,17 +78,21 @@
   Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
 }
 
-.validateData <- function(dat, truthdf, na.val=0, max_noninf=1000){
+.validateData <- function(dat, truthdf=NULL, na.val=0, max_noninf=1000){
   # dat <- ext_data[,col_idx]
   # rownames(data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(data))
   dat[is.na(dat)] <- na.val
-  if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
+  # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
   if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
-  dat[is.infinite(as.matrix(dat)) & dat < 0] <- (-1 * max_noninf)
-  dat[is.infinite(as.matrix(dat)) & dat> 0] <- (1 * max_noninf)
+  dat[dat < (-1*max_noninf)] <- (-1 * max_noninf)
+  dat[dat > max_noninf] <- (1 * max_noninf)
   
   # truthdf <- datasets[[train_ds_i]]$classification
-  dat$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(dat)])
+  if(is.null(truthdf)){
+    dat$mrecist <- NA
+  } else {
+    dat$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(dat)])
+  }
   return(dat)
 }
 
@@ -167,12 +171,16 @@
   baseline_nadir <- .getNadirMetrics(dat2)
   
   #--- Assembl ----
-  feature_mat <- c(abc_breaks, abc_breaks_trx, abc_overall,
-                   slope_breaks_trx, slope_overall_trx,
-                   dslope_breaks, dslope_overall,
-                   rapid_curv,
-                   vc_full,
-                   baseline_nadir)
+  feature_mat <- c(.prependname(abc_breaks, "abc"), 
+                   .prependname(abc_breaks_trx, "trxauc"), 
+                   .prependname(abc_overall, "abc"),
+                   .prependname(slope_breaks_trx, "slope"), 
+                   .prependname(slope_overall_trx, "slope"),
+                   .prependname(dslope_breaks, "fcslope"), 
+                   .prependname(dslope_overall, "fcslope"),
+                   .prependname(rapid_curv, "2ndder"),
+                   .prependname(vc_full, "vc"),
+                   .prependname(baseline_nadir, "nadir"))
   feature_mat[is.na(feature_mat)] <- 0
   return(feature_mat)
 }

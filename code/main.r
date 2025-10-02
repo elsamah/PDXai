@@ -10,10 +10,18 @@ library(randomForest)
 library(glmnet)
 library(e1071)
 
+#----- Xeva_945 fix ----
+xeva_945 <- readRDS("~/Downloads/UHN_TNBC_ALL_202507_v1_DrugResponse.rds")
+
+batch.id <- xeva_945@sensitivity$batch$batch.name
+batch <- grep("^[a-zA-Z0-9]*.CFI-400945$", batch.id, value=TRUE)
+patient.id <- gsub("\\..*", "", batch)
+batch.patient.map <- data.frame("batch"=batch, "patient"=patient.id)
+
+
+#----- Continue ----
 xeva <- readRDS("~/Downloads/Xeva_PDXE.rds")
 patient_ids <- readRDS("~/Downloads/Xeva_PDXE_patientid.rds")
-drug <- 'binimetinib'
-patient_id <- "X-1468"
 paclitaxel.truthxlsx <- openxlsx::read.xlsx("~/Downloads/paclitaxel_Stratification.xlsx")
 paclitaxel.truthxlsx <- paclitaxel.truthxlsx[-36,]
 byl719.truthxlsx <- openxlsx::read.xlsx("~/Downloads/BYL719_Strat.xlsx") %>%
@@ -23,12 +31,15 @@ datasets <- list("paclitaxel"=list("drug"="paclitaxel",
                                    "classification"=paclitaxel.truthxlsx),
                  "byl719"=list("drug"="BYL719",
                                "patient_ids"=byl719.truthxlsx$patient.ID,
-                               "classification"=byl719.truthxlsx))
+                               "classification"=byl719.truthxlsx),
+                 'cfi945'=list('drug'='CFI-400945', 
+                            'batch.patients'=batch.patient.map))
 control_name <- 'untreated'
-xeva_subs <- lapply(datasets, function(dsi){
+xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
   subsetXeva(xeva, ids = dsi$drug, id.name="drug") %>%
     subsetXeva(., ids = dsi$patient_ids, id.name="patient.id")
 })
+
 
 
 ###################
@@ -54,43 +65,64 @@ Xeva::plotPDX(xeva_subs$paclitaxel, drug = datasets$paclitaxel$drug,
               SE.plot = "ribbon",
               title = patient_id)
 
+idx <- c(1:30)
+bpids <- datasets[['cfi945']]$batch.patients#[idx,]
+bpids$pred <- cfi945_pred$predictions
+pdf("~/Desktop/x.pdf", height = 20, width = 20)
+lapply(idx, function(i){
+  Xeva::plotPDX(xeva_945, drug = 'CFI-400945', 
+                vol.normal = T, 
+                model.id = NULL,
+                #control.col = "#a6611a",
+                #treatment.col = "#018571", 
+                major.line.size = 1, 
+                patient.id =bpids$patient[i],
+                batch=bpids$batch[i],
+                control.name = 'H2O',
+                max.time = 60,
+                SE.plot = "ribbon",
+                title = paste0(bpids$patient[i], " - ", cfi945_pred$predictions[i])) +
+    ylim(-2,8)
+}) %>%
+  cowplot::plot_grid(plotlist=.)
+
+dev.off()
+
+
+
 ###############################
 #### Create Feature Matrix ####
 # time_unified <- seq(0, max(sapply(dfps, function(i) max(i$time))), by=2)
 time_unified <- seq(0, 60, by=2)
 features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
-  dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
-    getExperiment(object=xeva_subs[[ds_i]], patient.id=patient.id,
-                  drug=datasets[[ds_i]]$drug, control.name=control_name)$batch
-  })
+  if(ds_i == 'cfi945'){
+    dfps <- apply(datasets[[ds_i]]$batch.patients, 1, function(bpid){
+      getExperiment(object=xeva_945, 
+                    patient.id=bpid['patient'], 
+                    batch=bpid['batch'],
+                    drug=datasets[[ds_i]]$drug, control.name='H2O')$batch %>%
+        dplyr::mutate(drug.name = datasets[[ds_i]]$drug)
+    }) %>% setNames(., batch.patient.map$patient)
+  } else {
+    dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
+      getExperiment(object=xeva_subs[[ds_i]], patient.id=patient.id,
+                    drug=datasets[[ds_i]]$drug, control.name=control_name)$batch 
+    })
+  }
   idx <- sapply(dfps, function(dfp_i){
     (length(unique(dfp_i$exp.type))  == 2)
   }) %>% which
-  dfps <- dfps[idx] 
-  
-  a <- setResponse(subsetXeva(xeva_subs[[ds_i]], ids = names(dfps), id.name="patient.id"), 
-                   res.measure =  c("mRECIST", "slope", "AUC",  "angle", "abc"), # "TGI"), #, "lmm"),
-                   min.time = 0,
-                   treatment.only = F,    # Default FALSE. If TRUE, give data for non-zero dose periods only
-                   vol.normal = F,        # If TRUE it will will normalize the volume. Default FALSE
-                   impute.value = T,
-                   concurrent.time = T,   # Default FALSE. If TRUE, cut the batch data such that control and treatment will end at same time point.
-                   log.volume = FALSE,    # If TRUE log of the volume will be used for response calculation. Default FALSE
-                   verbose = F)
-  # sens_dat <- a@sensitivity$model
-  # X <- split(sens_dat, f=gsub("\\.[a-zA-Z]*$", "", sens_dat$model.id))
-  feature_mat1 <- a@sensitivity$batch %>%
-    dplyr::select(-batch.name) %>%
-    t
+  dfps <- dfps[idx]
   
   i <- 1
-  feature_mat2 <- sapply(dfps, function(dfp_i){
-    print(i)
+  print(ds_i)
+  feature_mat <- pblapply(dfps, function(dfp_i){
+    # print(paste0(ds_i, " - ", i))
     i <<- i + 1
     .getMetrics(dfp_i, break.size=10, time_unified=time_unified, window_size=4)
-  })
-  feature_mat <- rbind(feature_mat1, feature_mat2)
-  feature_mat <- feature_mat2
+  }) %>% setNames(., names(dfps))
+  feature_mat <- do.call(cbind, feature_mat)
+  # feature_mat <- feature_mat2
   return(list("dfps"=dfps, "feature_mat"=feature_mat))
 })
 feature_mats <- lapply(features, function(i) i$feature_mat)
@@ -98,22 +130,28 @@ dfps <- lapply(features, function(i) i$dfps)
 
 ##########################
 #### Train Classifier ####
-test_ds_i <- 'paclitaxel'
 train_ds_i <- 'byl719'
+test_ds_i <- 'paclitaxel'
+predict_ds_i <- 'cfi945'
 
-# patterns <- c('^abc', '^dslope', '^trxslope', '^trxauc', '^inflectionsX1', '^inflectionsX2', '^trx_', '^trxCurvature', '^(min|mean)_')
-# patterns <- c("^(abc|min_|mean_)", "^(abc|dslope|min_|mean_)", "^(abc|dslope|trxslope|min_|mean_)", "^(abc|dslope|trxslope|trxauc|min_|mean_)")
-# patterns <- c("^(abc|dslope|trxslope|trxauc|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trxCurvature|min_|mean_)", "^(abc|dslope|trxslope|trxauc|trx_|trxCurvature|min_|mean_)")
-# patterns <- "^(abc|dslope|trxslope|trxauc|min_|mean_)"
-patterns <- c("*")
-## Debug, iterate through all the different feature extraction patterns
-V <- lapply(patterns, function(pattern){
+pattern <- c(".*")      # Default pattern - use everything
+method <- c("xgboost")  # Default classifier - XGBoost tends to have the best performance
+patterns <- paste0("^", c("abc", "trxauc", "slope", "fcslope", "2ndder", "vc", "nadir", ".*"), "_")
+methods <- c('multilogr', 'lda', 'ensvm', 'rbfsvm',
+             'polysvm', 'rf', 'xgboost', 'nnet')
+
+## Comment/uncomment the following to switch between iterating through freature (Vpatterns)
+## or iterating through the different classifiers (Vmethods)
+Vmethods <- lapply(methods, function(method){
+# Vpatterns <- lapply(patterns, function(pattern){
   ## Assemble your datasets
   data <- as.data.frame(t(feature_mats[[train_ds_i]]))
   ext_data <- as.data.frame(t(feature_mats[[test_ds_i]]))
+  pred_data <- as.data.frame(t(feature_mats[[predict_ds_i]]))
   col_idx <- grep(pattern, colnames(data), ignore.case = T)   # Prune number of features to use
   data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]]$classification)
   ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]]$classification)
+  pred_data <- .validateData(pred_data[,col_idx])
 
   ## Split training data into 80/20 split
   set.seed(123)
@@ -122,65 +160,74 @@ V <- lapply(patterns, function(pattern){
   test_data <- data[-train_index, ]
 
   ## Train ML classifier
-  methods <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
-               'polysvm', 'nnet', 'xgboost')
-  method='xgboost'
+  # methods <- c('multilogr', 'lda', 'ensvm', 'rbfsvm',
+  #              'polysvm', 'rf', 'xgboost', 'nnet')
+  # method='xgboost'
   model <- train_model(train_data, test_data, method=method)
   
   ## Report the performance metrics for our classifier and mRECIST
-  tdata_f1 <- get_confusion_matrix(model, test_data, method=method)$confusion$byClass[,'F1']
-  edata_f1 <- get_confusion_matrix(model, ext_data, method=method)$confusion$byClass[,'F1']
-  tdata_mr_f1 <- mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
-  edata_mr_f1 <- ext.mrfun.confusion_matrix <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
+  # $byClass[,'F1']
+  tdata_res <- get_confusion_matrix(model, test_data, method=method)
+  edata_res <- get_confusion_matrix(model, ext_data, method=method)
+  tdata_mr_res <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
+  edata_mr_res <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
+  cfi945_pred <- get_confusion_matrix(model, pred_data, method=method, get_cm = FALSE)
   
-  c(tdata_f1, edata_f1,
-    tdata_mr_f1, edata_mr_f1)
+  log_nonmatching_preds(tdata_res$predictions, test_data, datasets[[train_ds_i]]$drug)
+  
+  
+  list("perf"=c(get_perf_metrics(tdata_res$confusion, 'MLtest'),
+                get_perf_metrics(edata_res$confusion, 'MLext'),
+                get_perf_metrics(tdata_mr_res$confusion, 'mRtest'),
+                get_perf_metrics(edata_mr_res$confusion, 'mRext')),
+       "pred"=data.frame("patient"=rownames(pred_data),
+                         "pred"=cfi945_pred$predictions),
+       "nonmatching_preds"=rbind(log_nonmatching_preds(tdata_res$predictions, 
+                                                       test_data, train_ds_i), #datasets[[train_ds_i]]$drug),
+                                 log_nonmatching_preds(edata_res$predictions, 
+                                                       ext_data, test_ds_i))) #datasets[[test_ds_i]]$drug)))
 })
 
+names(Vmethods) <- methods
+names(Vpatterns) <- gsub("[\\^_]", "", patterns)
 
-sapply(V, as.matrix) %>% round(., 3) %>%
-  write.table(., sep=",", quote=F, row.names = F)
 
-# rbind(confusion_matrix$overall,
-#       ext.confusion_matrix$overall,
-#       mrfun.confusion_matrix$overall) %>%
-#   as.data.frame %>% 
-#   magrittr::set_rownames(c("k-fold.test", "ext-drug.test", "mRECIST"))
+V <- Vmethods
+V <- Vpatterns
+perf_summary <- sapply(V, function(i) as.matrix(i$perf)) %>% round(., 3) %>%
+  magrittr::set_colnames(names(V)) %>% 
+  magrittr::set_rownames(names(V[[1]]$perf)) %>%
+  write.table(., sep=",", quote=F, row.names = T, col.names = T)
+
+preds <- lapply(V, function(i) i$pred) %>%
+  purrr::reduce(., left_join, by='patient') %>%
+  tibble::column_to_rownames('patient') %>%
+  magrittr::set_colnames(names(V))
 
 
 ############################################
 #### Inspect Wrongly Classified Samples ####
-# idx <- which(predictions != test_data$mrecist)
-# preds_i <- setNames(predictions[idx], rownames(test_data)[idx])
-# given_i <- setNames(test_data$mrecist[idx], rownames(test_data)[idx])
-idx <- which(predictions_ext == 'PD') # | ext_data$mrecist == 'SD')
-idx <- c(sample(which(predictions_ext == 'PD'), size=3),
-         sample(which(predictions_ext == 'PR'), size=3),
-         sample(which(predictions_ext == 'SD'), size=3))
-preds_i <- setNames(predictions_ext[idx], rownames(ext_data)[idx])
-given_i <- setNames(ext_data$mrecist[idx], rownames(ext_data)[idx])
-mRECIST_i <- setNames(ext.mrfun.predictions[idx], rownames(ext_data)[idx])
-
+nonmatch_preds <- V$xgboost$nonmatching_preds
+pdxplots <- apply(nonmatch_preds, 1, function(nm_i){
+  tryCatch({
+    Xeva::plotPDX(xeva_subs[[nm_i['dataset']]], drug =datasets[[nm_i['dataset']]]$drug, 
+                  vol.normal = TRUE, 
+                  model.id = NULL,
+                  #control.col = "#a6611a",
+                  #treatment.col = "#018571", 
+                  major.line.size = 1, 
+                  patient.id =nm_i['samples'],
+                  control.name = control_name,
+                  max.time = 60,
+                  SE.plot = "ribbon",
+                  title = paste0(nm_i['dataset'], "_", nm_i['samples'])) +
+      labs(subtitle=paste0("Pred=", nm_i['prediction'], "; Given=", nm_i['reported'])) +
+      ylim(-2,8) + xlim(0,60)
+  }, error=function(e){NULL})
+})
 
 pdf("~/Desktop/truth2.pdf", width = 14, height = 14)
-lapply(rownames(ext_data[idx,]), function(patient_id){
-  print(patient_id)
-  tryCatch({
-    Xeva::plotPDX(xeva_subs[[test_ds_i]], drug =datasets[[test_ds_i]]$drug, 
-                vol.normal = FALSE, 
-                model.id = NULL,
-                #control.col = "#a6611a",
-                #treatment.col = "#018571", 
-                major.line.size = 1, 
-                patient.id =patient_id,
-                control.name = control_name,
-                #max.time = 50, 
-                SE.plot = "ribbon",
-                title = patient_id) +
-    labs(subtitle=paste0("Pred=", preds_i[patient_id], "; Given=", given_i[patient_id], "; mRECIST=", mRECIST_i[patient_id]))
-  }, error=function(e){NULL})
-}) %>%
-  cowplot::plot_grid(plotlist=.)
+cowplot::plot_grid(plotlist=pdxplots)
 dev.off()
 
 

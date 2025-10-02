@@ -53,19 +53,40 @@ get_mrecist_confusion_matrix <- function(dfps_i, test_data){
   return(list("confusion"=confusion_matrix, "predictions"=predictions))
 }
 
-get_confusion_matrix <- function(model, test_data, method=NA){
+get_confusion_matrix <- function(model, test_data, method=NA, get_cm=TRUE){
   if(method=='xgboost'){
+    if(all(is.na(test_data$mrecist))) test_data$mrecist <- factor("CR")
     dtest <- .xgboost_formatdata(test_data)
     predictions_prob <- t(matrix(predict(model, dtest), byrow = T, ncol=4))
     pred_labels <- max.col(t(predictions_prob)) - 1 # Use max.col and adjust for 0-based indexing
-    predictions <- factor(levels(test_data$mrecist)[pred_labels+1], levels=c("CR", "PD","PR","SD"))
+    predictions <- factor(c("CR", "PD","PR","SD")[pred_labels+1], levels=c("CR", "PD","PR","SD"))
   } else {
     predictions <- predict(model, newdata = test_data)
   }
   
-  confusion_matrix <- confusionMatrix(predictions, (test_data$mrecist))
+  if(get_cm){
+    confusion_matrix <- confusionMatrix(predictions, (test_data$mrecist))
+  } else {
+    confusion_matrix <- NULL
+  }
   
   return(list("confusion"=confusion_matrix, "predictions"=predictions))
+}
+
+get_perf_metrics <- function(confusionmat, prefix='NA'){
+  mets <- c(confusionmat$byClass[,'F1'], 
+            confusionmat$overall[c('Accuracy', 'Kappa', 'AccuracyPValue')])
+  names(mets) <- paste0(prefix, ".", gsub("Class: ", "F1_", names(mets)))
+  return(round(mets, 4))
+}
+
+log_nonmatching_preds <- function(pred, data, datasetid){
+  idx <- which(pred != data$mrecist)
+  
+  data.frame("dataset"=datasetid, 
+             "samples"=rownames(data)[idx],
+             "prediction"=pred[idx],
+             "reported"=data$mrecist[idx])
 }
 
 .nnet <- function(train_data, ctrl, tuneGrid=NA){
