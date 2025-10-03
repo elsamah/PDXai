@@ -80,6 +80,19 @@ get_perf_metrics <- function(confusionmat, prefix='NA'){
   return(round(mets, 4))
 }
 
+take_aggregate_pred <- function(data, prediction){
+  # prediction <- cfi945_pred$prediction
+  # data <- pred_data
+  sapply(split(prediction, f=gsub("\\.m[0-9]*$", "", rownames(data))), function(i){
+    tbl <- table(i)
+    max_idx <- which.max(tbl)
+    c(paste(names(tbl)[max_idx], collapse="/"),
+      paste(round(tbl[max_idx]/sum(tbl),2), collapse="/"),
+      tbl)
+  }) %>% t %>% as.data.frame %>%
+    tibble::rownames_to_column(., "patient")
+}
+
 log_nonmatching_preds <- function(pred, data, datasetid){
   idx <- which(pred != data$mrecist)
   
@@ -99,7 +112,7 @@ log_nonmatching_preds <- function(pred, data, datasetid){
   
   model_nnet <- train(mrecist ~ .,  data = train_data,  method = "nnet",
                       trControl = ctrl,
-                      tuneGrid = nnet_grid,
+                      tuneGrid = tuneGrid,
                       maxit = 1000, 
                       trace = FALSE)
   return(model_nnet)

@@ -19,6 +19,7 @@ patient.id <- gsub("\\..*", "", batch)
 batch.patient.map <- data.frame("batch"=batch, "patient"=patient.id)
 
 
+
 #----- Continue ----
 xeva <- readRDS("~/Downloads/Xeva_PDXE.rds")
 patient_ids <- readRDS("~/Downloads/Xeva_PDXE_patientid.rds")
@@ -40,7 +41,16 @@ xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
     subsetXeva(., ids = dsi$patient_ids, id.name="patient.id")
 })
 
+####################
+#### Parameters ####
+## For CFI-945:
+# 'batch' to use the average across replicates, or 
+# 'model' to use each replicate and aggregate afterwards
+exp_use <- 'model' 
 
+## Checks to make sure the control and treatment arm both have at least
+# these many timepoint measurements
+min_timepoints <- 2
 
 ###################
 #### FUNCTIONS ####
@@ -97,12 +107,30 @@ time_unified <- seq(0, 60, by=2)
 features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
   if(ds_i == 'cfi945'){
     dfps <- apply(datasets[[ds_i]]$batch.patients, 1, function(bpid){
-      getExperiment(object=xeva_945, 
-                    patient.id=bpid['patient'], 
-                    batch=bpid['batch'],
-                    drug=datasets[[ds_i]]$drug, control.name='H2O')$batch %>%
-        dplyr::mutate(drug.name = datasets[[ds_i]]$drug)
+      if(exp_use=='model'){
+        model_tmp <- getExperiment(object=xeva_945, 
+                      patient.id=bpid['patient'], 
+                      batch=bpid['batch'],
+                      drug=datasets[[ds_i]]$drug, control.name='H2O')$model %>%
+          dplyr::select(c(model.id, time, volume, exp.type)) %>%
+          dplyr::mutate(drug.name = datasets[[ds_i]]$drug,
+                        upper=NA,
+                        lower=NA,
+                        patient=bpid['patient']) %>%
+          magrittr::set_colnames(., c('model.id', 'time', 'mean', 'exp.type', 
+                                      'drug.name', 'upper', 'lower', 'patient'))
+        model_dfps <- split(model_tmp,f=gsub("^.*\\.", "", model_tmp$model.id)) 
+        keep_idx <- which(sapply(model_dfps, function(i) length(unique(i$exp.type))==2))
+        model_dfps[keep_idx]
+      } else if(exp_use == 'batch'){
+        getExperiment(object=xeva_945, 
+                      patient.id=bpid['patient'], 
+                      batch=bpid['batch'],
+                      drug=datasets[[ds_i]]$drug, control.name='H2O')$batch %>%
+          dplyr::mutate(drug.name = datasets[[ds_i]]$drug)
+      }
     }) %>% setNames(., batch.patient.map$patient)
+    if(exp_use=='model') dfps <- unlist(dfps, recursive = F)
   } else {
     dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
       getExperiment(object=xeva_subs[[ds_i]], patient.id=patient.id,
@@ -110,7 +138,8 @@ features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
     })
   }
   idx <- sapply(dfps, function(dfp_i){
-    (length(unique(dfp_i$exp.type))  == 2)
+    (length(unique(dfp_i$exp.type))  == 2 &
+       all(table(dfp_i$exp.type) > min_timepoints))
   }) %>% which
   dfps <- dfps[idx]
   
@@ -173,15 +202,20 @@ Vmethods <- lapply(methods, function(method){
   edata_mr_res <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
   cfi945_pred <- get_confusion_matrix(model, pred_data, method=method, get_cm = FALSE)
   
-  log_nonmatching_preds(tdata_res$predictions, test_data, datasets[[train_ds_i]]$drug)
-  
-  
+  if(exp_use == 'model') {
+    pred <- take_aggregate_pred(data = pred_data, 
+                                prediction = cfi945_pred$predictions) %>%
+      magrittr::set_colnames(., c("patient", "pred", "proportion"))
+  } else {
+    pred <- data.frame("patient"=rownames(pred_data),
+                       "pred"=cfi945_pred$predictions)
+  }
+
   list("perf"=c(get_perf_metrics(tdata_res$confusion, 'MLtest'),
                 get_perf_metrics(edata_res$confusion, 'MLext'),
                 get_perf_metrics(tdata_mr_res$confusion, 'mRtest'),
                 get_perf_metrics(edata_mr_res$confusion, 'mRext')),
-       "pred"=data.frame("patient"=rownames(pred_data),
-                         "pred"=cfi945_pred$predictions),
+       "pred"=pred,
        "nonmatching_preds"=rbind(log_nonmatching_preds(tdata_res$predictions, 
                                                        test_data, train_ds_i), #datasets[[train_ds_i]]$drug),
                                  log_nonmatching_preds(edata_res$predictions, 
@@ -199,10 +233,11 @@ perf_summary <- sapply(V, function(i) as.matrix(i$perf)) %>% round(., 3) %>%
   magrittr::set_rownames(names(V[[1]]$perf)) %>%
   write.table(., sep=",", quote=F, row.names = T, col.names = T)
 
-preds <- lapply(V, function(i) i$pred) %>%
+preds <- lapply(V, function(i) dplyr::select(i$pred, c(patient, pred))) %>%
   purrr::reduce(., left_join, by='patient') %>%
   tibble::column_to_rownames('patient') %>%
   magrittr::set_colnames(names(V))
+V$xgboost$pred
 
 
 ############################################
