@@ -10,6 +10,7 @@ library(caret)
 library(randomForest)
 library(glmnet)
 library(e1071)
+library(pbapply)
 library(xgboost)
 
 #----- Xeva_945 fix ----
@@ -29,19 +30,26 @@ paclitaxel.truthxlsx <- openxlsx::read.xlsx("~/Downloads/paclitaxel_Stratificati
 paclitaxel.truthxlsx <- paclitaxel.truthxlsx[-36,]
 byl719.truthxlsx <- openxlsx::read.xlsx("~/Downloads/BYL719_Strat.xlsx") %>%
   dplyr::filter(!is.na(X2))
-datasets <- list("paclitaxel"=list("drug"="paclitaxel",
-                                   "patient_ids"=paclitaxel.truthxlsx$patient.ID,
-                                   "classification"=paclitaxel.truthxlsx),
-                 "byl719"=list("drug"="BYL719",
-                               "patient_ids"=byl719.truthxlsx$patient.ID,
-                               "classification"=byl719.truthxlsx),
+training_anno <- read.table(file="~/git/PDXai/balanced_training_ids.csv",
+            sep=",", header=T) %>%
+  dplyr::mutate(UID=paste0(drug, ".", patient_id))
+datasets <- list("balanced"=training_anno,
+                 "paclitaxel_byl719"=rbind(
+                   data.frame("drug"="paclitaxel",
+                              "patient_id"=paclitaxel.truthxlsx$patient.ID,
+                              "UID"=paste0('paclitaxel.', paclitaxel.truthxlsx$patient.ID),
+                              "Response"=paclitaxel.truthxlsx$X2),
+                   data.frame("drug"="BYL719",
+                              "patient_id"=byl719.truthxlsx$patient.ID,
+                              "UID"=paste0('BYL719.', byl719.truthxlsx$patient.ID),
+                              "Response"=byl719.truthxlsx$X2)),
                  'cfi945'=list('drug'='CFI-400945', 
-                            'batch.patients'=batch.patient.map))
+                               'batch.patients'=batch.patient.map))
 control_name <- 'untreated'
-xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
-  subsetXeva(xeva, ids = dsi$drug, id.name="drug") %>%
-    subsetXeva(., ids = dsi$patient_ids, id.name="patient.id")
-})
+# xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
+#   subsetXeva(xeva, ids = dsi$drug, id.name="drug") %>%
+#     subsetXeva(., ids = dsi$patient_ids, id.name="patient.id")
+# })
 
 ####################
 #### Parameters ####
@@ -65,7 +73,7 @@ source("~/git/PDXai/code/classifier.r")
 #### Plot Single Patient ####
 patient_id = datasets$paclitaxel$patient_ids[36]
 # patient_id='X-5355'
-Xeva::plotPDX(xeva_subs$paclitaxel, drug = datasets$paclitaxel$drug, 
+Xeva::plotPDX(xeva, drug = datasets$paclitaxel$drug, 
               vol.normal = FALSE, 
               model.id = NULL,
               #control.col = "#a6611a",
@@ -134,10 +142,16 @@ features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
     }) %>% setNames(., batch.patient.map$patient)
     if(exp_use=='model') dfps <- unlist(dfps, recursive = F)
   } else {
-    dfps <- lapply(datasets[[ds_i]]$patient_ids %>% setNames(.,.), function(patient.id){
-      getExperiment(object=xeva_subs[[ds_i]], patient.id=patient.id,
-                    drug=datasets[[ds_i]]$drug, control.name=control_name)$batch 
-    })
+    if("UID" %in% colnames(datasets[[ds_i]])) {
+      uids <- datasets[[ds_i]]$UID
+    } else {
+      uids <- datasets[[ds_i]]$patient_id
+    }
+    dfps <- apply(datasets[[ds_i]], 1, function(ds_row_i){
+      getExperiment(object=xeva, patient.id=ds_row_i['patient_id'],
+                    drug=ds_row_i['drug'], control.name=control_name)$batch 
+    }) %>% 
+      setNames(., uids)
   }
   idx <- sapply(dfps, function(dfp_i){
     (length(unique(dfp_i$exp.type))  == 2 &
@@ -161,8 +175,8 @@ dfps <- lapply(features, function(i) i$dfps)
 
 ##########################
 #### Train Classifier ####
-train_ds_i <- 'byl719'
-test_ds_i <- 'paclitaxel'
+train_ds_i <- 'balanced'
+test_ds_i <- 'paclitaxel_byl719'
 predict_ds_i <- 'cfi945'
 
 pattern <- c(".*")      # Default pattern - use everything
@@ -170,6 +184,7 @@ method <- c("xgboost")  # Default classifier - XGBoost tends to have the best pe
 patterns <- paste0("^", c("abc", "trxauc", "slope", "fcslope", "2ndder", "vc", "nadir", ".*"), "_")
 methods <- c('multilogr', 'lda', 'ensvm', 'rbfsvm',
              'polysvm', 'rf', 'xgboost', 'nnet')
+methods <- c('rf', 'xgboost')
 
 ## Comment/uncomment the following to switch between iterating through freature (Vpatterns)
 ## or iterating through the different classifiers (Vmethods)
@@ -180,10 +195,13 @@ Vmethods <- lapply(methods, function(method){
   ext_data <- as.data.frame(t(feature_mats[[test_ds_i]]))
   pred_data <- as.data.frame(t(feature_mats[[predict_ds_i]]))
   col_idx <- grep(pattern, colnames(data), ignore.case = T)   # Prune number of features to use
-  data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]]$classification)
-  ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]]$classification)
+  data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]])
+  ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]])
   pred_data <- .validateData(pred_data[,col_idx])
-
+  # apply(dplyr::select(ext_data, -mrecist), 2, function(i) {
+  #   c("min"=min(i), quantile(as.numeric(i), c(0.05, 0.95)), "max"=max(i))
+  # }) %>% t %>% round(., 2)
+  
   ## Split training data into 80/20 split
   set.seed(123)
   train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)

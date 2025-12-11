@@ -91,7 +91,12 @@
   if(is.null(truthdf)){
     dat$mrecist <- NA
   } else {
-    dat$mrecist <- factor(setNames(truthdf$X2, truthdf$patient.ID)[rownames(dat)])
+    if('UID' %in% colnames(truthdf)){
+      uids <-truthdf$UID
+    } else {
+      uids <-truthdf$patient_id
+    }
+    dat$mrecist <- factor(setNames(truthdf$Response, uids)[rownames(dat)])
   }
   return(dat)
 }
