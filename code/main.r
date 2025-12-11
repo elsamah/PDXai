@@ -4,12 +4,14 @@ library(zoo)
 library(Xeva)
 library(tidyverse)
 library(openxlsx)
+library(pbapply)
 #ML Tools
 library(caret)
 library(randomForest)
 library(glmnet)
 library(e1071)
 library(pbapply)
+library(xgboost)
 
 #----- Xeva_945 fix ----
 xeva_945 <- readRDS("~/Downloads/UHN_TNBC_ALL_202507_v1_DrugResponse.rds")
