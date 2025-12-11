@@ -9,6 +9,7 @@ library(caret)
 library(randomForest)
 library(glmnet)
 library(e1071)
+library(pbapply)
 
 #----- Xeva_945 fix ----
 xeva_945 <- readRDS("~/Downloads/UHN_TNBC_ALL_202507_v1_DrugResponse.rds")
@@ -181,7 +182,10 @@ Vmethods <- lapply(methods, function(method){
   data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]]$classification)
   ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]]$classification)
   pred_data <- .validateData(pred_data[,col_idx])
-
+  # apply(dplyr::select(ext_data, -mrecist), 2, function(i) {
+  #   c("min"=min(i), quantile(as.numeric(i), c(0.05, 0.95)), "max"=max(i))
+  # }) %>% t %>% round(., 2)
+  
   ## Split training data into 80/20 split
   set.seed(123)
   train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)
