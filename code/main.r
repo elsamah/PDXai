@@ -12,6 +12,8 @@ library(glmnet)
 library(e1071)
 library(pbapply)
 library(xgboost)
+library(tidymodels)
+library(discrim)
 
 #----- Xeva_945 fix ----
 xeva_945 <- readRDS("~/Downloads/UHN_TNBC_ALL_202507_v1_DrugResponse.rds")
@@ -30,7 +32,7 @@ paclitaxel.truthxlsx <- openxlsx::read.xlsx("~/Downloads/paclitaxel_Stratificati
 paclitaxel.truthxlsx <- paclitaxel.truthxlsx[-36,]
 byl719.truthxlsx <- openxlsx::read.xlsx("~/Downloads/BYL719_Strat.xlsx") %>%
   dplyr::filter(!is.na(X2))
-training_anno <- read.table(file="~/git/PDXai/balanced_training_ids.csv",
+training_anno <- read.table(file="~/git/PDXai/balanced_training_ids_3.csv",
             sep=",", header=T) %>%
   dplyr::mutate(UID=paste0(drug, ".", patient_id))
 datasets <- list("balanced"=training_anno,
@@ -46,10 +48,10 @@ datasets <- list("balanced"=training_anno,
                  'cfi945'=list('drug'='CFI-400945', 
                                'batch.patients'=batch.patient.map))
 control_name <- 'untreated'
-# xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
-#   subsetXeva(xeva, ids = dsi$drug, id.name="drug") %>%
-#     subsetXeva(., ids = dsi$patient_ids, id.name="patient.id")
-# })
+xeva_subs <- lapply(datasets[c(1:2)], function(dsi){
+  subsetXeva(xeva, ids = dsi$drug, id.name="drug") %>%
+    subsetXeva(., ids = dsi$patient_id, id.name="patient.id")
+})
 
 ####################
 #### Parameters ####
@@ -62,6 +64,9 @@ exp_use <- 'model'
 # these many timepoint measurements
 min_timepoints <- 2
 
+pdir <- '/Users/rquevedo/Projects/mcgaha/pdxai'
+outdir <- file.path(pdir, 'results')
+modelsdir <- file.path(pdir, 'models')
 ###################
 #### FUNCTIONS ####
 source("~/git/PDXai/code/features_general.r")
@@ -71,9 +76,16 @@ source("~/git/PDXai/code/classifier.r")
 
 #############################
 #### Plot Single Patient ####
-patient_id = datasets$paclitaxel$patient_ids[36]
-# patient_id='X-5355'
-Xeva::plotPDX(xeva, drug = datasets$paclitaxel$drug, 
+patient_id = datasets$paclitaxel$patient_id[36]
+patient_id = datasets$paclitaxel$patient_id[31]
+
+# patient_id='X-1921'
+Xeva::plotPDX(xeva, 
+        # model.id = NULL, 
+        # drug = datasets$paclitaxel$drug,
+        patient.id =patient_id)
+Xeva::plotPDX(xeva, 
+              drug = datasets$paclitaxel$drug, 
               vol.normal = FALSE, 
               model.id = NULL,
               #control.col = "#a6611a",
@@ -180,7 +192,7 @@ test_ds_i <- 'paclitaxel_byl719'
 predict_ds_i <- 'cfi945'
 
 pattern <- c(".*")      # Default pattern - use everything
-method <- c("xgboost")  # Default classifier - XGBoost tends to have the best performance
+method <- c("rf")  # Default classifier - XGBoost tends to have the best performance
 patterns <- paste0("^", c("abc", "trxauc", "slope", "fcslope", "2ndder", "vc", "nadir", ".*"), "_")
 methods <- c('multilogr', 'lda', 'ensvm', 'rbfsvm',
              'polysvm', 'rf', 'xgboost', 'nnet')
@@ -195,7 +207,7 @@ Vmethods <- lapply(methods, function(method){
   ext_data <- as.data.frame(t(feature_mats[[test_ds_i]]))
   pred_data <- as.data.frame(t(feature_mats[[predict_ds_i]]))
   col_idx <- grep(pattern, colnames(data), ignore.case = T)   # Prune number of features to use
-  data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]])
+  data <- .validateData(data[,col_idx], truthdf = datasets[[train_ds_i]], remove_na = TRUE)
   ext_data <- .validateData(ext_data[,col_idx], truthdf = datasets[[test_ds_i]])
   pred_data <- .validateData(pred_data[,col_idx])
   # apply(dplyr::select(ext_data, -mrecist), 2, function(i) {
@@ -212,7 +224,8 @@ Vmethods <- lapply(methods, function(method){
   # methods <- c('multilogr', 'lda', 'ensvm', 'rbfsvm',
   #              'polysvm', 'rf', 'xgboost', 'nnet')
   # method='xgboost'
-  model <- train_model(train_data, test_data, method=method)
+  model <- train_model(train_data, method=method)$model
+  
   
   ## Report the performance metrics for our classifier and mRECIST
   # $byClass[,'F1']
@@ -224,8 +237,8 @@ Vmethods <- lapply(methods, function(method){
   
   if(exp_use == 'model') {
     pred <- take_aggregate_pred(data = pred_data, 
-                                prediction = cfi945_pred$predictions) %>%
-      magrittr::set_colnames(., c("patient", "pred", "proportion"))
+                                prediction = cfi945_pred$predictions,
+                                use.prob=T)
   } else {
     pred <- data.frame("patient"=rownames(pred_data),
                        "pred"=cfi945_pred$predictions)
@@ -236,22 +249,38 @@ Vmethods <- lapply(methods, function(method){
                 get_perf_metrics(tdata_mr_res$confusion, 'mRtest'),
                 get_perf_metrics(edata_mr_res$confusion, 'mRext')),
        "pred"=pred,
+       "model"=model,
        "nonmatching_preds"=rbind(log_nonmatching_preds(tdata_res$predictions, 
                                                        test_data, train_ds_i), #datasets[[train_ds_i]]$drug),
                                  log_nonmatching_preds(edata_res$predictions, 
                                                        ext_data, test_ds_i))) #datasets[[test_ds_i]]$drug)))
 })
 
-names(Vmethods) <- methods
-names(Vpatterns) <- gsub("[\\^_]", "", patterns)
 
 
-V <- Vmethods
-V <- Vpatterns
+if(exists("Vmethods")){
+  # Vmethods <- readRDS(file=file.path(modelsdir, "Vmethods.rds"))
+  message("Analyzing classifier methodology")
+  names(Vmethods) <- methods
+  V <- Vmethods
+  outf <- 'Vmethods_performance'
+  saveRDS(Vmethods, file=file.path(modelsdir, "Vmethods.rds"))
+} 
+if (exists("Vpatterns")){
+  # Vpatterns <- readRDS(file=file.path(modelsdir, paste0("Vpatterns.", method, ".rds")))
+  message("Analyzing feature patterns")
+  names(Vpatterns) <- gsub("[\\^_]", "", patterns)
+  V <- Vpatterns
+  outf <- paste0('Vpatterns_performance', method)
+  saveRDS(Vpatterns, file=file.path(modelsdir, paste0("Vpatterns.", method, ".rds")))
+}
+
 perf_summary <- sapply(V, function(i) as.matrix(i$perf)) %>% round(., 3) %>%
   magrittr::set_colnames(names(V)) %>% 
-  magrittr::set_rownames(names(V[[1]]$perf)) %>%
-  write.table(., sep=",", quote=F, row.names = T, col.names = T)
+  magrittr::set_rownames(names(V[[1]]$perf))
+write.table(perf_summary, sep=",", quote=F, row.names = T, col.names = T)
+write.table(perf_summary, file=file.path(outdir, paste0(outf, ".csv")), 
+            sep=",", quote=F, row.names = T, col.names = T)
 
 preds <- lapply(V, function(i) dplyr::select(i$pred, c(patient, pred))) %>%
   purrr::reduce(., left_join, by='patient') %>%
@@ -262,16 +291,20 @@ V$xgboost$pred
 
 ############################################
 #### Inspect Wrongly Classified Samples ####
-nonmatch_preds <- V$xgboost$nonmatching_preds
-pdxplots <- apply(nonmatch_preds, 1, function(nm_i){
+names(V) <- methods
+nonmatch_preds <- V$rf$nonmatching_preds
+nonmatch_preds$prediction <- as.character(nonmatch_preds$prediction)
+nonmatch_preds$reported <- as.character(nonmatch_preds$reported)
+pdxplots <- apply(dplyr::filter(nonmatch_preds, reported=='PR'), 1, function(nm_i){
   tryCatch({
-    Xeva::plotPDX(xeva_subs[[nm_i['dataset']]], drug =datasets[[nm_i['dataset']]]$drug, 
+    Xeva::plotPDX(xeva_subs[[nm_i['dataset']]], 
+                  drug =gsub("\\..*", "", nm_i['samples']), #datasets[[nm_i['dataset']]]$drug, 
                   vol.normal = TRUE, 
                   model.id = NULL,
                   #control.col = "#a6611a",
                   #treatment.col = "#018571", 
                   major.line.size = 1, 
-                  patient.id =nm_i['samples'],
+                  patient.id =gsub("^.*\\.", "", nm_i['samples']),
                   control.name = control_name,
                   max.time = 60,
                   SE.plot = "ribbon",
@@ -281,7 +314,7 @@ pdxplots <- apply(nonmatch_preds, 1, function(nm_i){
   }, error=function(e){NULL})
 })
 
-pdf("~/Desktop/truth2.pdf", width = 14, height = 14)
+pdf(file.path(outdir, "nonmatching_preds.rf.pdf"), width = 20, height = 20)
 cowplot::plot_grid(plotlist=pdxplots)
 dev.off()
 
