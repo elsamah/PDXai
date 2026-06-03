@@ -78,7 +78,7 @@
   Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
 }
 
-.validateData <- function(dat, truthdf=NULL, na.val=0, max_noninf=1000){
+.validateData <- function(dat, truthdf=NULL, na.val=0, max_noninf=1000, remove_na=FALSE){
   # dat <- ext_data[,col_idx]
   # rownames(data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(data))
   dat[is.na(dat)] <- na.val
@@ -98,6 +98,10 @@
     }
     dat$mrecist <- factor(setNames(truthdf$Response, uids)[rownames(dat)])
   }
+  if(any(is.na(dat$mrecist)) & remove_na){
+    warning("NA's found in the mrecist column, removing entries...")
+    dat <- dat[-which(is.na(dat$mrecist)),]
+  } 
   return(dat)
 }
 
