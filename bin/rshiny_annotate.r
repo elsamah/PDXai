@@ -26,6 +26,26 @@ outdir <- file.path(pdir, 'results')
 #---           RShiny ANNOTATE            ----
 dfps <- readRDS(file=file.path("~/git/PDXai/data", "dfps.rds"))
 
+read.table(file="~/git/PDXai/ref/balanced_training_ids_3.csv",
+                            sep=",", header=T) %>%
+  dplyr::mutate(UID=paste0(drug, ".", patient_id), 
+                dataset='balanced') %>%
+  dplyr::select(dataset, UID, Response) %>%
+  magrittr::set_colnames(., c('dataset', 'sampleid', 'x1')) %>%
+  write.table(., file="~/Desktop/balanced_training_ids_3.csv", sep=",",
+              quote=F, col.names = T, row.names = F)
+library(shiny)
+library(bslib)
+library(dplyr)
+library(patchwork)
+
+# =============================================================================
+# ASSUMES these are available in the environment:
+#   dfps          — the nested list described
+#   ggPlotDrugCurve() — your plotting function
+#   time_unified  — the time vector passed to ggPlotDrugCurve
+# =============================================================================
+
 # -----------------------------------------------------------------------------
 # UI
 # -----------------------------------------------------------------------------
@@ -41,6 +61,21 @@ ui <- page_sidebar(
   # -- Sidebar -----------------------------------------------------------------
   sidebar = sidebar(
     width = 280,
+    
+    # Resume from CSV
+    card(
+      card_header("Resume Session"),
+      fileInput(
+        inputId     = "file_resume",
+        label       = NULL,
+        accept      = ".csv",
+        placeholder = "Upload annotation CSV…",
+        buttonLabel = "Browse"
+      ),
+      uiOutput("resume_status")
+    ),
+    
+    hr(),
     
     # Dataset selector
     selectInput(
@@ -118,6 +153,8 @@ ui <- page_sidebar(
 # -----------------------------------------------------------------------------
 server <- function(input, output, session) {
   
+  `%||%` <- function(a, b) if (!is.null(a)) a else b
+  
   # -- Reactive state ----------------------------------------------------------
   
   # Results data frame persisted across samples during the session
@@ -129,37 +166,128 @@ server <- function(input, output, session) {
     )
   )
   
-  # Track which sample index we're on per dataset (for this session)
+  # Ordered queue of sample IDs per dataset
   sample_order <- reactiveVal(list())
+  
+  # Current position index (1-based) within each dataset's queue
+  queue_pos <- reactiveVal(list())
   
   # Current sample reactive
   current_sample <- reactiveVal(NULL)
   
-  # -- Initialise / reset sample queue when dataset changes -------------------
+  # -- Load existing CSV to resume session ------------------------------------
+  observeEvent(input$file_resume, {
+    req(input$file_resume)
+    tryCatch({
+      uploaded <- read.csv(input$file_resume$datapath,
+                           stringsAsFactors = FALSE,
+                           na.strings       = c("", "NA"))
+      
+      # Validate expected columns
+      if (!all(c("dataset", "sampleid") %in% names(uploaded))) {
+        showNotification(
+          "CSV must contain 'dataset' and 'sampleid' columns.",
+          type = "error", duration = 6
+        )
+        return()
+      }
+      
+      # Validate datasets exist in dfps
+      unknown <- setdiff(unique(uploaded$dataset), names(dfps))
+      if (length(unknown) > 0) {
+        showNotification(
+          paste0("Unknown dataset(s) in CSV: ", paste(unknown, collapse = ", ")),
+          type = "warning", duration = 8
+        )
+      }
+      
+      results(uploaded)
+      
+      # Build a fresh random queue for the current dataset and start at position 1.
+      # Since we allow multiple annotation passes, we don't skip already-annotated
+      # samples — we just randomise the order and begin from the top.
+      dataset   <- input$dataset
+      all_ids   <- names(dfps[[dataset]])
+      new_order <- sample(all_ids)
+      
+      ol <- sample_order()
+      ol[[dataset]] <- new_order
+      sample_order(ol)
+      
+      pos <- queue_pos()
+      pos[[dataset]] <- 1L
+      queue_pos(pos)
+      
+      current_sample(list(dataset = dataset, sampleid = new_order[1]))
+      
+      n_rows <- nrow(uploaded)
+      showNotification(
+        paste0("Resumed: ", n_rows, " existing annotation row(s) loaded."),
+        type = "message", duration = 5
+      )
+    }, error = function(e) {
+      showNotification(
+        paste0("Failed to load CSV: ", conditionMessage(e)),
+        type = "error", duration = 8
+      )
+    })
+  })
+  
+  # Status message under the file input
+  output$resume_status <- renderUI({
+    df <- results()
+    if (nrow(df) == 0) {
+      tags$small(class = "text-muted", "No session loaded — starting fresh.")
+    } else {
+      tags$small(class = "text-success",
+                 icon("circle-check"),
+                 paste0(" ", nrow(df), " row(s) loaded."))
+    }
+  })
+  
+  
   observeEvent(input$dataset, {
-    dataset   <- input$dataset
-    all_ids   <- names(dfps[[dataset]])
+    dataset <- input$dataset
+    ol      <- sample_order()
     
-    order_list           <- sample_order()
-    order_list[[dataset]] <- sample(all_ids)   # random permutation
-    sample_order(order_list)
+    # Build a new queue only if one doesn't exist (e.g. upload already set one)
+    if (is.null(ol[[dataset]])) {
+      new_order         <- sample(names(dfps[[dataset]]))
+      ol[[dataset]]     <- new_order
+      sample_order(ol)
+      
+      pos <- queue_pos()
+      pos[[dataset]] <- 1L
+      queue_pos(pos)
+    }
     
-    advance_to_next(dataset, order_list[[dataset]], position = 1L)
+    # Jump to the current position for this dataset (default 1)
+    pos   <- queue_pos()
+    idx   <- pos[[dataset]] %||% 1L
+    queue <- ol[[dataset]]
+    current_sample(list(dataset = dataset, sampleid = queue[idx]))
   }, ignoreNULL = TRUE)
   
-  # Helper: pick the next un-annotated sample ----------------------------------
-  advance_to_next <- function(dataset, shuffled_ids, position = NULL) {
-    df <- results()
+  # Helper: advance the position counter and update current_sample -------------
+  advance_to_next <- function(dataset) {
+    ol    <- sample_order()
+    queue <- ol[[dataset]]
     
-    if (is.null(position)) {
-      # Find how many times each sample has been annotated
-      done <- df[df$dataset == dataset, "sampleid"]
-      remaining <- setdiff(shuffled_ids, done)
-      if (length(remaining) == 0) remaining <- shuffled_ids  # all done: loop
-      current_sample(list(dataset = dataset, sampleid = remaining[1]))
-    } else {
-      current_sample(list(dataset = dataset, sampleid = shuffled_ids[position]))
+    pos <- queue_pos()
+    idx <- (pos[[dataset]] %||% 1L) + 1L
+    
+    # Wrap around and reshuffle when we reach the end of the queue
+    if (idx > length(queue)) {
+      queue         <- sample(queue)
+      ol[[dataset]] <- queue
+      sample_order(ol)
+      idx <- 1L
     }
+    
+    pos[[dataset]] <- idx
+    queue_pos(pos)
+    
+    current_sample(list(dataset = dataset, sampleid = queue[idx]))
   }
   
   # -- Plot title --------------------------------------------------------------
@@ -240,24 +368,31 @@ server <- function(input, output, session) {
     results(df)
     
     # Advance to next sample
-    dataset     <- cs$dataset
-    shuffled    <- sample_order()[[dataset]]
-    advance_to_next(dataset, shuffled)
+    advance_to_next(cs$dataset)
   })
   
   # -- Skip (no annotation saved) ----------------------------------------------
   observeEvent(input$btn_skip, {
     cs <- current_sample()
     req(cs)
-    dataset  <- cs$dataset
-    shuffled <- sample_order()[[dataset]]
-    # Move current sample to the end of the queue so it comes back later
-    current  <- cs$sampleid
-    new_order <- c(setdiff(shuffled, current), current)
-    ol <- sample_order()
-    ol[[dataset]] <- new_order
+    dataset <- cs$dataset
+    ol      <- sample_order()
+    queue   <- ol[[dataset]]
+    pos     <- queue_pos()
+    idx     <- pos[[dataset]] %||% 1L
+    
+    # Remove current sample from its position and append to end of queue
+    current   <- cs$sampleid
+    new_queue <- c(queue[-idx], current)
+    ol[[dataset]] <- new_queue
     sample_order(ol)
-    advance_to_next(dataset, new_order)
+    
+    # Don't increment idx — the next sample has slid into this position
+    next_idx <- min(idx, length(new_queue))
+    pos[[dataset]] <- next_idx
+    queue_pos(pos)
+    
+    current_sample(list(dataset = dataset, sampleid = new_queue[next_idx]))
   })
   
   # -- Progress table ----------------------------------------------------------
