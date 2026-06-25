@@ -80,12 +80,11 @@ patient_id = datasets$paclitaxel$patient_id[36]
 patient_id = datasets$paclitaxel$patient_id[31]
 
 # patient_id='X-1921'
+id='LKA136.X-1443'
+patient_id=gsub("^.*\\.", "", id)
+drug_id <- gsub("\\..*", "", id)
 Xeva::plotPDX(xeva, 
-        # model.id = NULL, 
-        # drug = datasets$paclitaxel$drug,
-        patient.id =patient_id)
-Xeva::plotPDX(xeva, 
-              drug = datasets$paclitaxel$drug, 
+              drug = drug_id, 
               vol.normal = FALSE, 
               model.id = NULL,
               #control.col = "#a6611a",
@@ -288,6 +287,20 @@ preds <- lapply(V, function(i) dplyr::select(i$pred, c(patient, pred))) %>%
   magrittr::set_colnames(names(V))
 V$xgboost$pred
 
+
+############################################
+#### SHAP Feature prediction inspection ####
+library(shapviz)
+xgb_fit <- extract_fit_engine(Vmethods$xgboost$model)
+shp <- shapviz::shapviz(xgb_fit, X_pred=as.matrix(dplyr::select(train_data, -mrecist)))
+sv_importance(shp, show_numbers = TRUE)
+sv_importance(shp, kind = "beeswarm")
+sv_dependence(shp, v = c('slope', 'slope_break5'), share_y = TRUE)  # patchwork object
+
+idx=1
+sample_i <- as.matrix(dplyr::select(pred_data[idx,,drop=F], -mrecist))
+shp_i <- shapviz::shapviz(xgb_fit, X_pred = sample_i)
+shapviz::sv_waterfall(shp_i)
 
 ############################################
 #### Inspect Wrongly Classified Samples ####

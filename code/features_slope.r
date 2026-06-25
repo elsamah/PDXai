@@ -20,14 +20,19 @@
   inf_indices
 }
 
-.getDeltaSlope <- function(datx, window_size=3, comp_metric='fc', 
-                           rolling_window=T, retval='mean_slopediff'){
+.getDeltaSlope <- function(datx, window_size=3, comp_metric='lfc', 
+                           rolling_window=T, retval='mean_slopediff',
+                           epsilon=1e-8){
   # datx <- dat2
   slopes <- .get_slope(datx, xcols=c('x1', 'x2'), rolling_window=rolling_window, 
                        window_size=window_size)
   
   complete.idx <- which(rowSums(is.na(datx)) == 0)
   if(class(slopes)[1]=='numeric') slopes <- magrittr::set_colnames(as.data.frame(t(slopes)), c('x1', 'x2'))
+  
+  .fc <- function(n, d, e){
+    (n + e) / (d + e)
+  }
   
   if (length(complete.idx)<=1){
     res <- c("mean_slopediff"=NA,
@@ -37,10 +42,13 @@
     slope_diff <- if(comp_metric=='diff'){
       apply(slopes, 1, diff) 
     } else if(comp_metric=='fc') {
-      apply(slopes, 1, function(i) i['x2'] / i['x1']) 
-    } #else if(comp_metric=='lfc'){
-      # apply(slopes, 1, function(i) log(i['x2'] / i['x1']))
-    # }
+      apply(slopes, 1, function(i) .fc(i['x2'], i['x1'], epsilon)) 
+    } else if(comp_metric=='lfc'){
+       apply(slopes, 1, function(i) {
+         fc <- .fc(i['x2'], i['x1'], epsilon)
+         sign(fc) * log(abs(fc) + 1)
+        })
+    }
     res <- c("mean_slopediff"=mean(slope_diff, na.rm=T),
              "sd_slopediff"=sd(slope_diff, na.rm=T),
              "median_slopediff"=median(slope_diff, na.rm=T))

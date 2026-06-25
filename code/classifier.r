@@ -40,9 +40,13 @@ get_mrecist_confusion_matrix <- function(dfps_i, test_data){
   # dfps_i <- dfps[[train_ds_i]]
   predictions <- sapply(dfps_i[rownames(test_data)], function(i) {
     il <- split(i, f=i$exp.type)
-    mRECIST(time = il[['treatment']]$time, volume = il[['treatment']]$mean, min.time = 0, return.detail = F)
+    mRECIST(time = il[['treatment']]$time, 
+            volume = il[['treatment']]$mean,
+            min.time = 10, 
+            return.detail = F)
   }) %>% factor(., levels=c("CR", "PD","PR","SD"))#levels(data$mrecist))
   
+  # data.frame(predictions, test_data$mrecist) %>% table
   confusion_matrix <- confusionMatrix(predictions, test_data$mrecist)
   return(list("confusion"=confusion_matrix, "predictions"=predictions))
 }
@@ -71,7 +75,13 @@ get_confusion_matrix <- function(model, test_data, method=NA, get_cm=TRUE){
 }
 
 get_perf_metrics <- function(confusionmat, prefix='NA'){
-  mets <- c(confusionmat$byClass[,'F1'], 
+  byclass <- confusionmat$byClass
+  if(any(is.na(byclass))){
+    byclass[is.na(byclass)] <- 0
+  }
+  mets <- c(byclass[,'F1'], 
+            'Balanced_Accuracy'=mean(byclass[,'Balanced Accuracy'], na.rm=T),
+            'Macro_F1'=mean(byclass[,'F1'], na.rm=T),
             confusionmat$overall[c('Accuracy', 'Kappa', 'AccuracyPValue')])
   names(mets) <- paste0(prefix, ".", gsub("Class: ", "F1_", names(mets)))
   return(round(mets, 4))
@@ -125,18 +135,27 @@ take_aggregate_pred <- function(data, prediction, use.prob=FALSE){
   return(res)
 }
 
-log_nonmatching_preds <- function(pred, data, datasetid){
-  pred=tdata_res$predictions
-  data=test_data
-  datasetid=train_ds_i
+log_nonmatching_preds <- function(pred, data, datasetid, xevamrecist=NULL, ret.full=FALSE){
+  res <- data.frame("dataset"=datasetid, 
+                    "samples"=rownames(data),
+                    "prediction"=as.character(pred$.pred_class),
+                    "reported"=as.character(data$mrecist)) %>%
+    cbind(., round(dplyr::select(pred, -.pred_class), 4))
   
-  idx <- which(pred$.pred_class != data$mrecist)
   
-  data.frame("dataset"=datasetid, 
-             "samples"=rownames(data)[idx],
-             "prediction"=as.character(pred$.pred_class[idx]),
-             "reported"=as.character(data$mrecist[idx])) %>%
-    cbind(., round(dplyr::select(pred[idx,], -.pred_class), 4))
+  
+  if(!is.null(xevamrecist)){
+    res$xeva <- xevamrecist[res$samples]
+    idx <- c(which(pred$.pred_class != data$mrecist),
+             which(res$xeva != res$reported)) %>%
+      sort %>% unique
+  } else {
+    idx <- which(pred$.pred_class != data$mrecist)
+  }
+  if(!ret.full){
+    res <- res[idx,]
+  }
+  res
 }
 
 .xgboost <- function(train_data, tune_grid = NULL) {

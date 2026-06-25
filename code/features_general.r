@@ -1,4 +1,14 @@
 ## Aides to help set up for feature engineering
+.signed_log <- function(x, signs=NULL, e=exp(1)) {
+  if(is.null(signs)) signs <- sign(x)
+  if(length(signs) != length(x)) signs <- sign(x)
+  if(any(is.na(signs)) | !all(abs(signs) != 1)){
+    signs[is.na(signs)] <- 1
+    signs[abs(signs) != 1] <- 1
+  }
+  signs * log(abs(x), base = e)
+}
+
 .getTimepoints <- function(dat, breaks=5, break.size=NULL, time_unified=NULL){
   # dat <- dfp_i
   if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
@@ -78,14 +88,43 @@
   Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
 }
 
-.validateData <- function(dat, truthdf=NULL, na.val=0, max_noninf=1000, remove_na=FALSE){
+.sanitizeData <- function(dat, factor_cols=NULL){
+  numeric_cols <- setdiff(names(dat), factor_cols)
+  dat_clean <- dat %>%
+    dplyr::mutate(across(all_of(numeric_cols), as.numeric)) %>%
+    dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.infinite(.x), NA, .x))) %>%
+    dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.nan(.x), NA, .x))) %>%
+    dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.na(.x), median(.x, na.rm = TRUE), .x))) %>%
+    dplyr::mutate(nadir_mrecist = factor(nadir_mrecist, levels=c('CR', 'PD', 'PR', 'SD')))
+  dat_clean$nadir_mrecist[is.na(dat_clean$nadir_mrecist)] <- 'SD'
+  
+  encoded_factors <- model.matrix(as.formula(paste0("~ ", paste(factor_cols, collapse=" + "), " - 1")), 
+                                  data = dat_clean)
+  dat_clean <- cbind(dat_clean[, numeric_cols, drop=F],
+                     encoded_factors) %>% as.matrix()
+  novariance_cols <- apply(dat_clean, 2, function(i) length(unique(i)) == 1)
+  if(any(novariance_cols)) dat_clean <- dat_clean[,-which(novariance_cols)]
+  
+  colnames(dat_clean) <- colnames(dat_clean) %>%
+    ifelse(!grepl("^[a-zA-Z]", .), paste0("x_", .), .) %>%
+    ifelse(!grepl("[a-zA-Z]$", .), paste0(., "_x"), .) %>%
+    gsub("\\(|\\]", "", .) %>% gsub(",", "-to", .)
+  return(dat_clean)
+}
+
+
+.validateData <- function(dat, truthdf=NULL, na.val=NA, remove_na=FALSE, 
+                          factor_cols = c("nadir_nadir_cuts", "nadir_nadir_avg_cuts", "nadir_mrecist")){
   # dat <- ext_data[,col_idx]
-  # rownames(data) <- gsub("\\.[a-zA-Z0-9]*$", "", rownames(data))
-  dat[is.na(dat)] <- na.val
-  # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
-  if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
-  dat[dat < (-1*max_noninf)] <- (-1 * max_noninf)
-  dat[dat > max_noninf] <- (1 * max_noninf)
+  # truthdf = datasets[[test_ds_i]]
+  # remove_na = TRUE
+  dat <- as.data.frame(.sanitizeData(dat, factor_cols=factor_cols))
+  if(any(is.na(dat))) dat[is.na(dat)] <- na.val
+  
+  # # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
+  # if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
+  # dat[dat < (-1*max_noninf)] <- (-1 * max_noninf)
+  # dat[dat > max_noninf] <- (1 * max_noninf)
   
   # truthdf <- datasets[[train_ds_i]]$classification
   if(is.null(truthdf)){
@@ -126,17 +165,22 @@
 # best.average.response.time - time when best.average.response is found
 
 .getMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL, window_size=5){
-  # dat <- dfp_i
+  # ids <- names(dfps)
+  # dat <- dfps[[ids[3]]]
   if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
   if(!is.null(break.size) & !is.null(tbreaks)) {
     warning("[tbreaks] and [break.size] were both given, only [break.size] will be use for creating timepoints")
   }
   time_breaks <- .getTimepoints(dat, break.size=break.size, 
                                 time_unified = time_unified)
+  dat_nonNorm <- .getInterpolation(dat, time_unified)  %>%
+    .fitSpline(., spar=0.3)
   dat2 <- .getInterpolation(dat, time_unified)  %>%
     .normalizeVolume  %>%
     .fitSpline(., spar=0.3)
   # .forceXevaPlot(dat2) + xlim(0,60)
+  # baseline_nadir <- .getNadirMetrics(dat2)
+  # baseline_nadir
   
   # Note: x1=control, x2=treatment
   .prependname <- function(v, prepend){
@@ -167,17 +211,17 @@
   #--- c) Trx-Ctrl Delta Slope ----
   dslope_breaks <- .piecewise(.getDeltaSlope, dat2=dat2, 
                               time_breaks=time_breaks, 
-                              comp_metric='fc',
+                              comp_metric='lfc',
                               window_size=window_size) %>% cumsum
   dslope_overall <- .getDeltaSlope(datx=dat2, window_size=window_size, 
-                                   comp_metric='fc', rolling_window = T)
+                                   comp_metric='lfc', rolling_window = T)
   
   #--- d) Trx Curvature ----
   rapid_curv <- .get_second_der(dat2, xcols='x2')
   #--- e) mRECIST features ----
-  vc_full <- .getmRecistMetrics(dat2)
+  vc_full <- .getmRecistMetrics(dat_nonNorm)
   #--- f) nadir features ----
-  baseline_nadir <- .getNadirMetrics(dat2)
+  baseline_nadir <- .getNadirMetrics(dat_nonNorm)
   
   #--- Assembl ----
   feature_mat <- c(.prependname(abc_breaks, "abc"), 
