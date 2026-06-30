@@ -75,19 +75,46 @@
   return(ret_dat)
 }
 
-.getNadirMetrics <- function(dat2, xcol='x2'){
-  trx_mrecist <- Xeva::mRECIST(time=dat2$time, volume = dat2$x2, min.time = 10, return.detail = T)
+.getNadirMetrics <- function(dat2, xcol='x2', curve.type=0,
+                             vc_thresholds=c(-95, -50, 35)){
+  trx_mrecist <- Xeva::mRECIST(time=dat2$time, volume = dat2[,xcol], min.time = 10, return.detail = T)
+  vc <- trx_mrecist$volume.change
+  nadir_time <- trx_mrecist$best.response.time
+  if(is.na(nadir_time)) nadir_time <- 0
+  n <- nrow(dat2)
+  nadir_idx <- ceiling(n*(nadir_time/ max(dat2$time)))
   .set_na_to_zero <- function(xl, attr='best.response'){
     x <- xl[[attr]]
     if(is.na(x)) xl[[attr]] <- 0
     return(xl)
   }
+  
+  # Classify the nadir point
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.response')
-  best_resp_cuts <- cut(trx_mrecist$best.response, c(-Inf, -95, -50, 35, Inf)) %>% 
+  best_resp_cuts <- cut(trx_mrecist$best.response, c(-Inf, vc_thresholds, Inf)) %>% 
     as.character
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.average.response')
   best_avg_resp_cuts <- cut(trx_mrecist$best.average.response, c(-Inf, -40, -20, 30, Inf))  %>%
     as.character
+  
+  # Assign time to nadir within each zone
+  post_vc <- vc[nadir_idx:n]
+  postnadir_grp <- cut(mean(post_vc), c(-Inf, vc_thresholds, Inf))
+  if(curve.type==2){
+    # if biphasic curve
+    post_t <- dat2[nadir_idx:n, 'time']
+    rebound_magnitude <- max(post_vc, na.rm=T) - trx_mrecist$best.response
+    lm_rb <- lm(post_vc ~ post_t)
+    rebound_slope <- coef(lm_rb)[["post_t"]]
+    max_rebound_slope <- max(diff(post_vc) / diff(post_t), na.rm = TRUE)
+  } else {
+    #if progressive or monotonal decline
+    rebound_magnitude <- NA
+    rebound_slope <- NA
+    max_rebound_slope <- NA
+  }
+  
+  
   
   # Xeva::mRECIST() classification
   # mRecist <- "PD"
@@ -95,13 +122,17 @@
   # if (best.response < -50 & best.average.response < -20) mRecist <- "PR"
   # if (best.response < -95 & best.average.response < -40) mRecist <- "CR"
     
-  baseline_nadir <- c('initial_size'=dat2[1,xcol],
-                      'nadir_size'=dat2[1,xcol] + ((trx_mrecist$best.response/100) * dat2[1,xcol]),
-                      'nadir_change'=.signed_log(trx_mrecist$best.response/100),
-                      'avg_nadir_change'=.signed_log(trx_mrecist$best.average.response/100),
+  
+  baseline_nadir <- c('nadir_size'=dat2[1,xcol]* (1+(trx_mrecist$best.response/100)),
+                      'nadir_vc'=trx_mrecist$best.response,
+                      'nadir_avg_vc'=trx_mrecist$best.average.response,
                       'nadir_time'=trx_mrecist$best.response.time,
                       'nadir_cuts'=best_resp_cuts,
                       'nadir_avg_cuts'=best_avg_resp_cuts,
+                      "postnadir_grp"=postnadir_grp,
+                      "postnadir_rebound_magnitude"=rebound_magnitude,
+                      "postnadir_rebound_slope"=rebound_slope,
+                      "postnadir_max_rebound_slope"=max_rebound_slope,
                       "mrecist"=trx_mrecist$mRECIST)
   return(baseline_nadir)
 }

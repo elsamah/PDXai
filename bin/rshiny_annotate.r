@@ -34,17 +34,6 @@ read.table(file="~/git/PDXai/ref/balanced_training_ids_3.csv",
   magrittr::set_colnames(., c('dataset', 'sampleid', 'x1')) %>%
   write.table(., file="~/Desktop/balanced_training_ids_3.csv", sep=",",
               quote=F, col.names = T, row.names = F)
-library(shiny)
-library(bslib)
-library(dplyr)
-library(patchwork)
-
-# =============================================================================
-# ASSUMES these are available in the environment:
-#   dfps          — the nested list described
-#   ggPlotDrugCurve() — your plotting function
-#   time_unified  — the time vector passed to ggPlotDrugCurve
-# =============================================================================
 
 # -----------------------------------------------------------------------------
 # UI
