@@ -70,9 +70,19 @@ paclitaxel.truthxlsx <- paclitaxel.truthxlsx[-36,]
 byl719.truthxlsx <- openxlsx::read.xlsx("~/Downloads/BYL719_Strat.xlsx") %>%
   dplyr::filter(!is.na(X2))
 
-training_anno <- read.table(file="~/git/PDXai/balanced_training_ids_3.csv",
+training_anno <- read.table(file="~/git/PDXai/ref/balanced_training_ids_3.csv",
                             sep=",", header=T) %>%
   dplyr::mutate(UID=paste0(drug, ".", patient_id))
+training_anno <- read.table(file="~/git/PDXai/ref/balanced_training_ids_4.csv",
+                            sep=",", header=T) %>%
+  magrittr::set_colnames(., c("dataset", "UID", "Response")) %>%
+  dplyr::mutate("patient_id"=gsub("^.*?\\.(.*)", "\\1", UID),
+                "drug"=gsub("^(.*?)\\..*", "\\1", UID))
+  dplyr::mutate(UID=paste0(drug, ".", patient_id))
+# ta <- dplyr::full_join(x = dplyr::select(training_anno, c(UID, Response)),
+#                        y = dplyr::select(training_anno2, c(UID, Response)), 
+#                        by = 'UID')
+# table(ta$Response, ta$x1)
 
 datasets <- list("balanced"=training_anno,
                  "paclitaxel_byl719"=rbind(
@@ -136,9 +146,20 @@ features <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
        all(table(dfp_i$exp.type) > min_timepoints))
   }) %>% which
   dfps <- dfps[idx]
+  # lapply(names(dfps), function(nm){
+  #   dfps[[nm]] %>%
+  #     dplyr::mutate(ID = nm) %>%
+  #     dplyr::select(-c(upper, lower, drug.name))
+  # }) %>% do.call(rbind, .) %>%
+  #   write.table(., file="~/Desktop/volumes.csv",
+  #               sep=",", quote=F, col.names = T, row.names = F)
   
+  # idx <- 1
   feature_mat <- pblapply(dfps, function(dfp_i){
-    .getMetrics(dfp_i, break.size=10, time_unified=time_unified, window_size=4)
+    # print(idx)
+    # idx <<- idx + 1
+    .getMetrics(dfp_i, break.size=10, time_unified=time_unified, window_size=4,
+                vc_thresholds=c(-70, -30, 30))
   }) %>% setNames(., names(dfps))
   feature_mat <- do.call(cbind, feature_mat)
   # feature_mat <- feature_mat2
@@ -166,26 +187,33 @@ test_data <- data[-train_index, ]
 #--- Train Classifiers -------------------####
 Vmethods_f <- file.path(modelsdir, "Vmethods.rds")
 outf <- 'Vmethods_performance'
+data_grps <- list("train"=train_data,
+                  "test"=test_data,
+                  "external"=ext_data,
+                  "predict"=pred_data)
 
 if(file.exists(Vmethods_f)){
   Vmethods <- readRDS(file=file.path(modelsdir, "Vmethods.rds"))
 } else {
+  acqres_model <- .train_acquired_resistance(train_data)
+  data_grps <- lapply(data_grps, function(dat, model){
+    .predict_acquired_resistance(data=dat, model=model)
+  }, model=acqres_model)
+  
   Vmethods <- lapply(methods, function(method){
-  # Vmethods <- lapply(patterns, function(pattern){
     ## Train ML classifier
-    model <- train_model(train_data, method=method)$model
+    model <- train_model(.split_mrecist(data_grps$train, ret='mrecist'), method=method)$model
     
     ## Report the performance metrics for our classifier and mRECIST
-    # $byClass[,'F1']
-    tdata_res <- get_confusion_matrix(model, test_data, method=method)
-    edata_res <- get_confusion_matrix(model, ext_data, method=method)
-    tdata_mr_res <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
-    edata_mr_res <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], ext_data)
-    cfi945_pred <- get_confusion_matrix(model, pred_data, method=method, get_cm = FALSE)
+    tdata_res <- get_confusion_matrix(model, data_grps$test, method=method)
+    edata_res <- get_confusion_matrix(model, data_grps$external, method=method)
+    tdata_mr_res <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], data_grps$test)
+    edata_mr_res <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], data_grps$external)
+    cfi945_pred <- get_confusion_matrix(model, data_grps$predict, method=method, get_cm = FALSE)
     # cbind(test_data[,c('nadir_mrecist', 'mrecist')], data.frame("x"=tdata_mr_res$predictions)) %>% View
     
     if(exp_use == 'model') {
-      pred <- take_aggregate_pred(data = pred_data, 
+      pred <- take_aggregate_pred(data = data_grps$predict, 
                                   prediction = cfi945_pred$predictions,
                                   use.prob=T)
     } else {
@@ -200,15 +228,15 @@ if(file.exists(Vmethods_f)){
          "pred"=pred,
          "model"=model,
          "full_preds"=rbind(
-           log_nonmatching_preds(tdata_res$predictions, test_data, train_ds_i,
+           log_nonmatching_preds(tdata_res$predictions, data_grps$test, train_ds_i,
                                  tdata_mr_res$predictions, ret.full=T), #datasets[[train_ds_i]]$drug),
-           log_nonmatching_preds(edata_res$predictions, ext_data, test_ds_i,
+           log_nonmatching_preds(edata_res$predictions, data_grps$external, test_ds_i,
                                  edata_mr_res$predictions, ret.full=T)    #datasets[[test_ds_i]]$drug)))
          ),
          "nonmatching_preds"=rbind(
-           log_nonmatching_preds(tdata_res$predictions, test_data, train_ds_i,
+           log_nonmatching_preds(tdata_res$predictions, data_grps$test, train_ds_i,
                                  tdata_mr_res$predictions), #datasets[[train_ds_i]]$drug),
-           log_nonmatching_preds(edata_res$predictions, ext_data, test_ds_i,
+           log_nonmatching_preds(edata_res$predictions, data_grps$external, test_ds_i,
                                  edata_mr_res$predictions)    #datasets[[test_ds_i]]$drug)))                     
            )   
          ) 

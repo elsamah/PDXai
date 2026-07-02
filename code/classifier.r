@@ -15,6 +15,20 @@ train_model <- function(train_data, method, test_data=NULL, ...){
   return(model)
 }
 
+.train_acquired_resistance <- function(data, features='^nadir', 
+                                       method='rf'){
+  acqres_data <- data %>%
+    dplyr::select(c(grep(features, colnames(.), value=T), 'mrecist'))
+  acqres_model <- train_model(.split_mrecist(acqres_data, ret='resistance'), 
+                              method=method)$model
+  return(acqres_model)
+}
+.predict_acquired_resistance <- function(data, model){
+  acqres_preds <- predict(model, data)$.pred_class
+  data$acqres <- acqres_preds
+  return(data)
+}
+
 .valid_models <- function(method){
   validmodels <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
                    'polysvm', 'nnet', 'xgboost')
