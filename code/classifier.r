@@ -26,6 +26,8 @@ train_model <- function(train_data, method, test_data=NULL, ...){
 .predict_acquired_resistance <- function(data, model){
   acqres_preds <- predict(model, data)$.pred_class
   data$acqres <- acqres_preds
+  data$mrecist <- factor(gsub("\\+|\\-", "", data$mrecist), levels=c('CR', 'PD', 'PR', 'SD', 'ND'))
+  colnames(data) <- make.names(colnames(data))
   return(data)
 }
 
@@ -65,7 +67,8 @@ get_mrecist_confusion_matrix <- function(dfps_i, test_data){
   return(list("confusion"=confusion_matrix, "predictions"=predictions))
 }
 
-get_confusion_matrix <- function(model, test_data, method=NA, get_cm=TRUE){
+get_confusion_matrix <- function(model, test_data, method=NA, 
+                                 get_cm=TRUE, exclude_nd=TRUE){
   # if(method=='xgboost'){
   #   if(all(is.na(test_data$mrecist))) test_data$mrecist <- factor("CR")
   #   dtest <- .xgboost_formatdata(test_data)
@@ -77,10 +80,17 @@ get_confusion_matrix <- function(model, test_data, method=NA, get_cm=TRUE){
   # }
   predictions <- cbind(predict(model, new_data = test_data, type = "class"),
                        predict(model, new_data = test_data, type='prob'))
-  # predictions <- unlist(predict(model, new_data = test_data, type = "class"))
   
   if(get_cm){
-    confusion_matrix <- confusionMatrix(predictions$.pred_class, (test_data$mrecist))
+    truth <- test_data$mrecist
+    pred <- predictions$.pred_class
+    if(exclude_nd){
+      idx <- unique(sort(c(grep("ND", truth), grep("ND", pred))))
+      lvls <- c('CR', 'PR', 'SD', 'PD')
+      truth <- factor(as.character(truth[-idx]), levels=lvls)
+      pred <- factor(as.character(pred[-idx]), levels=lvls)
+    } 
+    confusion_matrix <- confusionMatrix(pred, truth)
   } else {
     confusion_matrix <- NULL
   }

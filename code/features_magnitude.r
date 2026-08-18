@@ -91,11 +91,16 @@
   
   # Classify the nadir point
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.response')
-  best_resp_cuts <- cut(trx_mrecist$best.response, c(-Inf, vc_thresholds, Inf)) %>% 
-    as.character
+  best_resp_cuts <- cut(trx_mrecist$best.response, 
+                        breaks=c(-Inf, vc_thresholds, Inf)) %>% as.character
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.average.response')
-  best_avg_resp_cuts <- cut(trx_mrecist$best.average.response, c(-Inf, -40, -20, 30, Inf))  %>%
+  best_avg_resp_cuts <- cut(trx_mrecist$best.average.response, 
+                            breaks=c(-Inf, -40, -20, 30, Inf))  %>%
     as.character
+  
+  
+  # levels(cut(0, breaks=c(-Inf, vc_thresholds, Inf)))
+  # levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
   
   # Assign time to nadir within each zone
   post_vc <- vc[nadir_idx:n]

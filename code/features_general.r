@@ -3,7 +3,7 @@
   if(ret=='mrecist'){
     df$mrecist <- gsub("\\+|\\-", "", df$mrecist)
   } else {
-    df$mrecist <- gsub("CR|PD|SD|PR", "", df$mrecist) %>% 
+    df$mrecist <- gsub("CR|PD|SD|PR|ND", "", df$mrecist) %>% 
       gsub("\\+", "pos", .) %>%
       gsub("\\-", "neg", .)
   }
@@ -13,11 +13,10 @@
 .signed_log <- function(x, signs=NULL, e=exp(1)) {
   if(is.null(signs)) signs <- sign(x)
   if(length(signs) != length(x)) signs <- sign(x)
-  if(any(is.na(signs)) | all(abs(signs) != 1)){
-    signs[is.na(signs)] <- 1
-    signs[abs(signs) != 1] <- 1
-  }
-  signs * log(abs(x), base = e)
+
+  signs[is.na(signs) | abs(signs) != 1] <- 1
+  # signs * log(abs(x), base = e)
+  signs * (log1p(abs(x)) / log(e))
 }
 
 .getTimepoints <- function(dat, breaks=5, break.size=NULL, time_unified=NULL){
@@ -99,22 +98,35 @@
   Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
 }
 
-.sanitizeData <- function(dat, factor_cols=NULL){
+.sanitizeData <- function(dat, factor_levels=NULL){
   numeric_cols <- setdiff(names(dat), factor_cols)
   dat_clean <- dat %>%
     dplyr::mutate(across(all_of(numeric_cols), as.numeric)) %>%
     dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.infinite(.x), NA, .x))) %>%
     dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.nan(.x), NA, .x))) %>%
     dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.na(.x), median(.x, na.rm = TRUE), .x))) %>%
-    dplyr::mutate(nadir_mrecist = factor(nadir_mrecist, levels=c('CR', 'PD', 'PR', 'SD')))
-  dat_clean$nadir_mrecist[is.na(dat_clean$nadir_mrecist)] <- 'SD'
+    dplyr::mutate(nadir_mrecist = factor(nadir_mrecist, levels=c('CR', 'PD', 'PR', 'SD', 'ND')))
+  if(any(is.na(dat_clean$nadir_mrecist))) dat_clean$nadir_mrecist[is.na(dat_clean$nadir_mrecist)] <- 'SD'
   
-  encoded_factors <- model.matrix(as.formula(paste0("~ ", paste(factor_cols, collapse=" + "), " - 1")), 
-                                  data = dat_clean)
+  factor_cols <- names(factor_levels)
+  for(i in factor_cols){
+    dat_clean[,i] <- factor(as.character(dat_clean[,i]), factor_levels[[i]])
+  }
+ 
+  
+  encoded_factors <- model.matrix(
+    as.formula(paste0("~ ", paste(factor_cols, collapse = " + "), " - 1")),
+    data = dat_clean,
+    contrasts.arg = setNames(
+      lapply(factor_cols, function(x) contrasts(dat_clean[[x]], contrasts = FALSE)),
+      factor_cols
+    )
+  )
+  
   dat_clean <- cbind(dat_clean[, numeric_cols, drop=F],
                      encoded_factors) %>% as.matrix()
-  novariance_cols <- apply(dat_clean, 2, function(i) length(unique(i)) == 1)
-  if(any(novariance_cols)) dat_clean <- dat_clean[,-which(novariance_cols)]
+  # novariance_cols <- apply(dat_clean, 2, function(i) length(unique(i)) == 1)
+  # if(any(novariance_cols)) dat_clean <- dat_clean[,-which(novariance_cols)]
   
   colnames(dat_clean) <- colnames(dat_clean) %>%
     ifelse(!grepl("^[a-zA-Z]", .), paste0("x_", .), .) %>%
@@ -123,13 +135,20 @@
   return(dat_clean)
 }
 
-
+# levels(cut(0, breaks=c(-Inf, c(-70, -30, 30), Inf)))
+# levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
 .validateData <- function(dat, truthdf=NULL, na.val=NA, remove_na=FALSE, 
-                          factor_cols = c("nadir_nadir_cuts", "nadir_nadir_avg_cuts", "nadir_mrecist")){
+                          factor_cols = c("nadir_nadir_cuts", "nadir_nadir_avg_cuts", "nadir_mrecist"),
+                          factor_levels = "default"){
+  if(factor_levels=='default'){
+    factor_levels <- list('nadir_nadir_cuts'=levels(cut(0, breaks=c(-Inf, -70, -30, 30, Inf))),
+                          'nadir_nadir_avg_cuts'=levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf))),
+                          'nadir_mrecist'=c('CR', 'PR', 'SD', 'PD', 'ND'))
+  }
   # dat <- ext_data[,col_idx]
   # truthdf = datasets[[test_ds_i]]
   # remove_na = TRUE
-  dat <- as.data.frame(.sanitizeData(dat, factor_cols=factor_cols))
+  dat <- as.data.frame(.sanitizeData(dat, factor_levels=factor_levels))
   if(any(is.na(dat))) dat[is.na(dat)] <- na.val
   
   # # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
