@@ -186,7 +186,50 @@
 # best.average.response - minimum average.response observed; default min.time is 10
 # best.average.response.time - time when best.average.response is found
 
-.getMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
+#' getPDXaiMetrics
+#' @description
+#' Calculates a comprehensive set of tumor response features used by PDXai,
+#' including area-under-the-curve metrics, treatment slopes, treatment-control
+#' slope differences, curvature, mRECIST features, curve classification, and
+#' nadir-based features.
+#'
+#' The input data are interpolated onto a unified time grid and smoothed using
+#' a spline before calculating the response metrics. Treatment and control
+#' measurements are expected in columns `x2` (Treatment) and `x1` (Control),
+#' respectively.
+#'
+#' @param dat A data frame containing longitudinal tumor measurements. Must
+#'   contain at least `time`, `x1`, and `x2` columns, where `x1` represents the
+#'   control group and `x2` represents the treatment group. See example data.
+#' @param tbreaks Number of time intervals to use when calculating
+#'   time-dependent metrics. Currently used to determine time points when
+#'   `break.size` is not specified.
+#' @param break.size Optional size of each time interval. If specified,
+#'   `break.size` is used to define the time points instead of `tbreaks`.
+#' @param time_unified Optional numeric vector specifying the time points onto
+#'   which the longitudinal data should be interpolated. If `NULL`, the unique
+#'   observed time points in `dat$time` are used.
+#' @param window_size Size of the rolling window used for calculating slope
+#'   and treatment-control slope metrics.
+#' @param vc_thresholds Numeric vector of volume-change thresholds used for
+#'   calculating nadir-based features. Defaults to `c(-95, -50, 35)`.
+#'
+#' @returns A named numeric vector containing the calculated PDXai features,
+#'   including AUC/ABC, treatment slope, treatment-control slope difference,
+#'   curvature, mRECIST, and nadir metrics. Missing feature values are replaced
+#'   with zero.
+#' @export
+#'
+#' @examples
+#' # Example longitudinal tumor data
+#' dat <- data.frame(
+#'   time = rep(seq(0, 30, by = 5), 2),
+#'   x1 = c(100, 110, 120, 135, 150, 165, 180),
+#'   x2 = c(100, 95, 85, 70, 60, 55, 50)
+#' )
+#'
+#' metrics <- getPDXaiMetrics(dat)
+getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
                         window_size=5, vc_thresholds=c(-95, -50, 35)){
   # ids <- names(dfps)
   # dat <- dfps[[ids[3]]]

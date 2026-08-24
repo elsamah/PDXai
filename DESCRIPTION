@@ -9,3 +9,30 @@ License: `use_mit_license()`, `use_gpl3_license()` or friends to pick a
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 8.0.0
+Imports: 
+    caret,
+    cowplot,
+    dplyr,
+    ggplot2,
+    ggridges,
+    ggtext,
+    igraph,
+    kernlab,
+    magrittr,
+    MASS,
+    nnet,
+    parsnip,
+    patchwork,
+    plyr,
+    purrr,
+    randomForest,
+    recipes,
+    rsample,
+    stats,
+    tibble,
+    tidyr,
+    tune,
+    workflows,
+    Xeva,
+    xgboost,
+    yardstick
