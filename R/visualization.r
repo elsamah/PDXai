@@ -40,6 +40,7 @@
 #'
 #' @examples
 #' # Plot tumor volume-change curves for selected samples
+#' \dontrun{
 #' p <- ggPlotDrugCurve(
 #'   obj = example_dfps,
 #'   dataset = "training",
@@ -48,6 +49,7 @@
 #' )
 #'
 #' print(p)
+#' }
 ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
                             plot.type='vc', subtitle='',
                             thresholds=c(35, -50, -95), alpha=1,
@@ -147,21 +149,13 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
 #'   or a ggplot object when `plot = TRUE`.
 #'
 #' @export
-#'
-#' @examples
-#' # Select the top five predictions
-#' top_predictions <- getNgg(
-#'   full_preds = predictions,
-#'   order_by = ".pred_PD",
-#'   n = 5
-#' )
 getNgg <- function(full_preds, order_by, dfps=NULL,
                     plot=FALSE, n=1, alpha=1,
                     facet_var=NULL, metadata=NULL){
   if(is.na(n)){
     i <- full_preds
   } else {
-    i <- slice_max(full_preds, order_by=!!rlang::sym(order_by), n=n) %>%
+    i <- dplyr::slice_max(full_preds, order_by=!!rlang::sym(order_by), n=n) %>%
       head(n)
   }
 
@@ -200,8 +194,10 @@ getNgg <- function(full_preds, order_by, dfps=NULL,
 #'
 #' @examples
 #' # Plot prediction probability distributions
+#' \dontrun{
 #' p <- histogramPredProb(predictions)
 #' print(p)
+#' }
 histogramPredProb <- function(df, verbose=T){
   df2 <- df %>%
     dplyr::mutate(dataset = dplyr::recode(dataset,
@@ -254,12 +250,14 @@ histogramPredProb <- function(df, verbose=T){
 #'
 #' @examples
 #' # Plot aggregated SHAP feature contributions
+#' \dontrun{
 #' p <- plotAggregateShapWaterfall(
 #'   shp = shap_values,
 #'   order_by = "CR",
 #'   max_n = 13
 #' )
 #' print(p)
+#' }
 plotAggregateShapWaterfall <- function(shp, remove_category=NULL,
                                            order_by='CR', max_n = 13){
   p <- shapviz::sv_waterfall(shp, show_annotation=T)

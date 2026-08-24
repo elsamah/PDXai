@@ -26,11 +26,13 @@
 #' @export
 #'
 #' @examples
+#' \dontrun{
 #' # Train a random forest classifier
 #' model <- train_model(
 #'   train_data = example_data,
 #'   method = "rf"
 #' )
+#' }
 train_model <- function(train_data, method, ...){
   if(!.valid_models(method)) stop("Input an implemented method")
 
@@ -71,11 +73,13 @@ train_model <- function(train_data, method, ...){
 #'
 #' @examples
 #' # Train a random forest using nadir features
+#' \dontrun{
 #' model <- train_acquired_resistance(
 #'   data = example_data,
 #'   features = "^nadir",
 #'   method = "rf"
 #' )
+#' }
 train_regrowth <- function(data, features='^nadir',
                                        method='rf'){
   acqres_data <- data %>%
@@ -95,20 +99,22 @@ train_regrowth <- function(data, features='^nadir',
 #' @param data A data frame containing the predictor variables required by
 #'   `model` and an `mrecist` column containing tumor response classifications.
 #' @param model A trained classification model, typically returned by
-#'   [train_acquired_resistance()].
+#'   [train_regrowth()].
 #'
 #' @return The input data frame with an additional `acqres` column containing
-#'   predicted acquired resistance classes. The `mrecist` column is converted
+#'   predicted regrowth classes. The `mrecist` column is converted
 #'   to a factor with levels `CR`, `PD`, `PR`, `SD`, and `ND`.
 #'
 #' @export
 #'
 #' @examples
-#' # Predict acquired resistance using a previously trained model
-#' predictions <- predict_acquired_resistance(
+#' # Predict regrowth using a previously trained model
+#' \dontrun{
+#' predictions <- predict_regrowth(
 #'   data = example_data,
 #'   model = model
 #' )
+#' }
 predict_regrowth <- function(data, model){
   acqres_preds <- predict(model, data)$.pred_class
   data$acqres <- acqres_preds
@@ -143,10 +149,12 @@ predict_regrowth <- function(data, model){
 #'
 #' @examples
 #' # Calculate mRECIST predictions and a confusion matrix
+#' \dontrun{
 #' results <- get_mrecist_confusion_matrix(
 #'   dfps_i = example_dfps,
 #'   test_data = example_test_data
 #' )
+#' }
 get_mrecist_confusion_matrix <- function(dfps_i, test_data){
   # dfps_i <- dfps[[train_ds_i]]
   predictions <- sapply(dfps_i[rownames(test_data)], function(i) {
@@ -191,10 +199,12 @@ get_mrecist_confusion_matrix <- function(dfps_i, test_data){
 #'
 #' @examples
 #' # Generate predictions and a confusion matrix
-#' results <- get_confusion_matrix(
-#'   model = model,
-#'   test_data = example_test_data
-#' )
+#' \dontrun{
+#'   results <- get_confusion_matrix(
+#'     model = model,
+#'     test_data = example_test_data
+#'   )
+#' }
 get_confusion_matrix <- function(model, test_data,
                                  get_cm=TRUE, exclude_nd=TRUE){
   predictions <- cbind(predict(model, new_data = test_data, type = "class"),
@@ -237,10 +247,12 @@ get_confusion_matrix <- function(model, test_data,
 #'
 #' @examples
 #' # Extract performance metrics from a confusion matrix
+#' \dontrun{
 #' metrics <- get_perf_metrics(
 #'   confusionmat = results$confusion,
 #'   prefix = "model"
 #' )
+#' }
 get_perf_metrics <- function(confusionmat, prefix='NA'){
   byclass <- confusionmat$byClass
   if(any(is.na(byclass))){
@@ -285,6 +297,7 @@ get_perf_metrics <- function(confusionmat, prefix='NA'){
 #'
 #' @examples
 #' # Aggregate replicate predictions using majority voting
+#' \dontrun{
 #' aggregated <- take_aggregate_pred(
 #'   data = example_test_data,
 #'   prediction = example_predictions
@@ -296,6 +309,7 @@ get_perf_metrics <- function(confusionmat, prefix='NA'){
 #'   prediction = example_predictions,
 #'   use.prob = TRUE
 #' )
+#' }
 take_aggregate_pred <- function(data, prediction, use.prob=FALSE){
   prediction$.pred_class <- as.character(prediction$.pred_class)
 
@@ -376,6 +390,7 @@ take_aggregate_pred <- function(data, prediction, use.prob=FALSE){
 #'
 #' @examples
 #' # Return samples where model predictions do not match reported mRECIST
+#' \dontrun{
 #' mismatches <- log_nonmatching_preds(
 #'   pred = predictions,
 #'   data = test_data,
@@ -389,6 +404,7 @@ take_aggregate_pred <- function(data, prediction, use.prob=FALSE){
 #'   datasetid = "test_dataset",
 #'   ret.full = TRUE
 #' )
+#' }
 log_nonmatching_preds <- function(pred, data, datasetid, xevamrecist=NULL, ret.full=FALSE){
   res <- data.frame("dataset"=datasetid,
                     "samples"=rownames(data),
@@ -411,311 +427,4 @@ log_nonmatching_preds <- function(pred, data, datasetid, xevamrecist=NULL, ret.f
   }
   res
 }
-
-#---              internal                          ----####
-.valid_models <- function(method){
-  validmodels <- c('rf', 'multilogr', 'lda', 'ensvm', 'rbfsvm',
-                   'polysvm', 'nnet', 'xgboost')
-  check <- method %in% validmodels
-  if(!check){
-    message(
-  "Implemented models:
-  rf:        Random Forest  [tuneGrid]
-  multilogr: Multinomial logistic regression
-  lda:       Linear discriminant analysis
-  ensvm:     Elastic net SVM
-  rbfsvm:    SVM with a radial basis function kernel
-  polysvm:   SVM with a polynomial kernel [tuneGrid]
-  nnet:      Simple feedforward neural network  [tuneGrid]
-  xgboost:   XGBoost  [params]
-  "
-  )
-  }
-  return(check)
-}
-
-
-.xgboost <- function(train_data, tune_grid = NULL) {
-  message("Training an XGBoost classifier...")
-  require(tidymodels)
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  # Model spec
-  xgb_spec <- boost_tree(
-    trees          = tune(),
-    learn_rate     = tune(),
-    tree_depth     = tune(),
-    sample_size    = 0.8
-    # mtry           = 0.8
-  ) |>
-    set_engine("xgboost", verbosity = 0) |>
-    set_mode("classification")
-
-  # Workflow
-  xgb_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(xgb_spec)
-
-  # CV folds — equivalent to your ctrl
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  # Tune grid
-  tune_grid = NULL
-  if (is.null(tune_grid)) {
-    tune_grid <- expand.grid(
-      trees      = c(100, 500, 1000),
-      learn_rate = c(0.01, 0.1),
-      tree_depth = c(3, 6)
-    )
-  }
-
-  # Tune
-  xgb_res <- tune_grid(
-    xgb_wf,
-    resamples = folds,
-    grid      = tune_grid,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  # Fit best model on full training data
-  best_params <- select_best(xgb_res, metric = "accuracy")
-  final_wf    <- finalize_workflow(xgb_wf, best_params)
-  final_model <- fit(final_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = xgb_res,
-    best_params = best_params
-  ))
-}
-
-.rf <- function(train_data, tune_grid = NULL) {
-  message("Training a Random Forest classifier...")
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  rf_spec <- rand_forest(
-    mtry  = tune(),
-    trees = 500,        # fixed — equivalent to RF default
-    min_n = tune()      # min samples to split, replaces nodesize
-  ) |>
-    set_engine("randomForest") |>
-    set_mode("classification")
-
-  rf_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(rf_spec)
-
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  if (is.null(tune_grid)) {
-    tune_grid <- expand.grid(
-      mtry  = c(2, 4, 6, 8, 10),
-      min_n = c(1, 5, 10)         # caret's rf fixed this at 1 — now you can tune it
-    )
-  }
-
-  rf_res <- tune_grid(
-    rf_wf,
-    resamples = folds,
-    grid      = tune_grid,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  best_params <- select_best(rf_res, metric = "accuracy")
-  final_wf    <- finalize_workflow(rf_wf, best_params)
-  final_model <- fit(final_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = rf_res,
-    best_params = best_params
-  ))
-}
-
-.nnet <- function(train_data, tune_grid = NULL) {
-  message("Training a simple neural network...")
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  nnet_spec <- mlp(
-    hidden_units = tune(),
-    penalty      = tune(),   # weight decay equivalent
-    epochs       = 1000
-  ) |>
-    set_engine("nnet", trace = FALSE) |>
-    set_mode("classification")
-
-  nnet_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(nnet_spec)
-
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  if (is.null(tune_grid)) {
-    tune_grid <- expand.grid(
-      hidden_units = c(3, 5, 7, 9),
-      penalty      = c(0.001, 0.01, 0.1)
-    )
-  }
-
-  nnet_res <- tune_grid(
-    nnet_wf,
-    resamples = folds,
-    grid      = tune_grid,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  best_params <- select_best(nnet_res, metric = "accuracy")
-  final_wf    <- finalize_workflow(nnet_wf, best_params)
-  final_model <- fit(final_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = nnet_res,
-    best_params = best_params
-  ))
-}
-
-.svm <- function(train_data, method = "linear", tune_grid = NULL) {
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  # Build spec based on kernel type
-  svm_spec <- switch(method,
-                     "linear" = {
-                       message("Training a Linear SVM...")
-                       svm_linear(cost = tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
-                     },
-                     "radial" = {
-                       message("Training a Radial Basis Function SVM...")
-                       svm_rbf(cost = tune(), rbf_sigma = tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
-                     },
-                     "poly" = {
-                       message("Training a Polynomial SVM...")
-                       svm_poly(cost = tune(), degree = tune(), scale_factor = tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
-                     },
-                     stop("method must be one of: 'linear', 'radial', 'poly'")
-  )
-
-  svm_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(svm_spec)
-
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  if (is.null(tune_grid)) {
-    tune_grid <- switch(method,
-                        "linear" = expand.grid(
-                          cost = c(0.01, 0.1, 1, 10, 100)
-                        ),
-                        "radial" = expand.grid(
-                          cost      = c(0.1, 1, 10, 100),
-                          rbf_sigma = c(0.01, 0.05, 0.1)
-                        ),
-                        "poly" = expand.grid(
-                          cost         = c(0.01, 0.1, 1, 10, 100),
-                          degree       = c(1, 2, 3),
-                          scale_factor = c(0.01, 0.1)
-                        )
-    )
-  }
-
-  svm_res <- tune_grid(
-    svm_wf,
-    resamples = folds,
-    grid      = tune_grid,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  best_params <- select_best(svm_res, metric = "accuracy")
-  final_wf    <- finalize_workflow(svm_wf, best_params)
-  final_model <- fit(final_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = svm_res,
-    best_params = best_params
-  ))
-}
-
-.lda <- function(train_data) {
-  message("Training a Linear Discriminant Analysis classifier...")
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  # LDA has no tunable hyperparameters
-  lda_spec <- discrim_linear() |>
-    set_engine("MASS") |>
-    set_mode("classification")
-
-  lda_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(lda_spec)
-
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  # fit_resamples instead of tune_grid — nothing to tune
-  lda_res <- fit_resamples(
-    lda_wf,
-    resamples = folds,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  final_model <- fit(lda_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = lda_res,
-    best_params = NULL        # no tuning
-  ))
-}
-
-.multilogr <- function(train_data, tune_grid = NULL) {
-  message("Training a Multinomial Logistic Regression classifier...")
-
-  train_data$mrecist <- factor(train_data$mrecist)
-
-  # penalty = L2 regularization (equivalent to multinom's decay)
-  mlr_spec <- multinom_reg(penalty = tune()) |>
-    set_engine("nnet", trace = FALSE) |>
-    set_mode("classification")
-
-  mlr_wf <- workflow() |>
-    add_formula(mrecist ~ .) |>
-    add_model(mlr_spec)
-
-  folds <- vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
-
-  if (is.null(tune_grid)) {
-    tune_grid <- expand.grid(
-      penalty = c(0.0001, 0.001, 0.01, 0.1, 1)
-    )
-  }
-
-  mlr_res <- tune_grid(
-    mlr_wf,
-    resamples = folds,
-    grid      = tune_grid,
-    metrics   = metric_set(accuracy, roc_auc)
-  )
-
-  best_params <- select_best(mlr_res, metric = "accuracy")
-  final_wf    <- finalize_workflow(mlr_wf, best_params)
-  final_model <- fit(final_wf, data = train_data)
-
-  return(list(
-    model       = final_model,
-    tune_result = mlr_res,
-    best_params = best_params
-  ))
-}
-
 

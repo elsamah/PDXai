@@ -6,6 +6,9 @@
 # best.average.response - minimum average.response observed; default min.time is 10
 # best.average.response.time - time when best.average.response is found
 
+#' @importFrom magrittr %>%
+NULL
+
 #---              getPDXaiMetrics                   ----####
 #' getPDXaiMetrics
 #' @description
@@ -40,16 +43,7 @@
 #'   curvature, mRECIST, and nadir metrics. Missing feature values are replaced
 #'   with zero.
 #' @export
-#'
-#' @examples
-#' # Example longitudinal tumor data
-#' dat <- data.frame(
-#'   time = rep(seq(0, 30, by = 5), 2),
-#'   x1 = c(100, 110, 120, 135, 150, 165, 180),
-#'   x2 = c(100, 95, 85, 70, 60, 55, 50)
-#' )
-#'
-#' metrics <- getPDXaiMetrics(dat)
+
 getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
                             window_size=5, vc_thresholds=c(-95, -50, 35)){
   # ids <- names(dfps)
@@ -186,7 +180,7 @@ getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
 .getInterpolation <- function(dat, time_unified=NULL){
   if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
   datl <- dat %>%
-    group_split(exp.type)
+    dplyr::group_split(exp.type)
   names(datl) <- sapply(datl, function(i) unique(i$exp.type))
   mean_interpolations <- datl %>%
     lapply(., function(i){

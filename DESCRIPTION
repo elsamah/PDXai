@@ -4,8 +4,7 @@ Version: 0.0.0.9000
 Authors@R: 
     person("First", "Last", , "first.last@example.com", role = c("aut", "cre"))
 Description: What the package does (one paragraph).
-License: `use_mit_license()`, `use_gpl3_license()` or friends to pick a
-    license
+License: MIT + file LICENSE
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 8.0.0
@@ -13,9 +12,13 @@ Imports:
     caret,
     cowplot,
     dplyr,
+    generics,
+    ggfittext,
+    gggenes,
     ggplot2,
     ggridges,
     ggtext,
+    grid,
     igraph,
     kernlab,
     magrittr,
@@ -23,17 +26,21 @@ Imports:
     nnet,
     parsnip,
     patchwork,
+    pbapply,
     plyr,
     purrr,
     randomForest,
     recipes,
+    rlang,
     rsample,
     shapviz,
     stats,
+    stringr,
     tibble,
     tidyr,
     tune,
     workflows,
     Xeva,
     xgboost,
-    yardstick
+    yardstick,
+    zoo
