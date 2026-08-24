@@ -1,3 +1,147 @@
+## mRECIST notes:
+# volume.change -  100*((v_t - V_ini)/V_ini) - volume change in proportion to its original size
+# average.response - cumsum(volume.change)/seq_along(volume.change) - average volume change
+# best.response - minimum volume.change observed; default min.time is 10
+# best.response.time - time when best.response is found
+# best.average.response - minimum average.response observed; default min.time is 10
+# best.average.response.time - time when best.average.response is found
+
+#---              getPDXaiMetrics                   ----####
+#' getPDXaiMetrics
+#' @description
+#' Calculates a comprehensive set of tumor response features used by PDXai,
+#' including area-under-the-curve metrics, treatment slopes, treatment-control
+#' slope differences, curvature, mRECIST features, curve classification, and
+#' nadir-based features.
+#'
+#' The input data are interpolated onto a unified time grid and smoothed using
+#' a spline before calculating the response metrics. Treatment and control
+#' measurements are expected in columns `x2` (Treatment) and `x1` (Control),
+#' respectively.
+#'
+#' @param dat A data frame containing longitudinal tumor measurements. Must
+#'   contain at least `time`, `x1`, and `x2` columns, where `x1` represents the
+#'   control group and `x2` represents the treatment group. See example data.
+#' @param tbreaks Number of time intervals to use when calculating
+#'   time-dependent metrics. Currently used to determine time points when
+#'   `break.size` is not specified.
+#' @param break.size Optional size of each time interval. If specified,
+#'   `break.size` is used to define the time points instead of `tbreaks`.
+#' @param time_unified Optional numeric vector specifying the time points onto
+#'   which the longitudinal data should be interpolated. If `NULL`, the unique
+#'   observed time points in `dat$time` are used.
+#' @param window_size Size of the rolling window used for calculating slope
+#'   and treatment-control slope metrics.
+#' @param vc_thresholds Numeric vector of volume-change thresholds used for
+#'   calculating nadir-based features. Defaults to `c(-95, -50, 35)`.
+#'
+#' @returns A named numeric vector containing the calculated PDXai features,
+#'   including AUC/ABC, treatment slope, treatment-control slope difference,
+#'   curvature, mRECIST, and nadir metrics. Missing feature values are replaced
+#'   with zero.
+#' @export
+#'
+#' @examples
+#' # Example longitudinal tumor data
+#' dat <- data.frame(
+#'   time = rep(seq(0, 30, by = 5), 2),
+#'   x1 = c(100, 110, 120, 135, 150, 165, 180),
+#'   x2 = c(100, 95, 85, 70, 60, 55, 50)
+#' )
+#'
+#' metrics <- getPDXaiMetrics(dat)
+getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
+                            window_size=5, vc_thresholds=c(-95, -50, 35)){
+  # ids <- names(dfps)
+  # dat <- dfps[[ids[3]]]
+  if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
+  if(!is.null(break.size) & !is.null(tbreaks)) {
+    warning("[tbreaks] and [break.size] were both given, only [break.size] will be use for creating timepoints")
+  }
+  time_breaks <- .getTimepoints(dat, break.size=break.size,
+                                time_unified = time_unified)
+  dat_nonNorm <- .getInterpolation(dat, time_unified)  %>%
+    .fitSpline(., spar=0.3)
+  dat2 <- dat_nonNorm
+  #x1 = control, x2 = treatment
+  x1mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x1,
+                             return.detail = T, min.time = 0)
+  x2mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x2,
+                             return.detail = T, min.time = 0)
+  dat2$x1 <- x1mrecist$volume.change
+  dat2$x2 <- x2mrecist$volume.change
+
+  # dat2 <- .getInterpolation(dat, time_unified)  %>%
+  #   .normalizeVolume  %>%
+  #   .fitSpline(., spar=0.3)
+
+  # .forceXevaPlot(dat2) + xlim(0,60)
+  # baseline_nadir <- .getNadirMetrics(dat2)
+  # baseline_nadir
+
+  # Note: x1=control, x2=treatment
+  .prependname <- function(v, prepend){
+    setNames(v, paste0(prepend, "_", names(v)))
+  }
+
+  #--- a) AUC / ABC ----
+  # piecewise metrics - Trx vs Ctrl lines
+  abc_breaks_trx <- .piecewise(.getABC, dat2=dat2, xcols='x2',
+                               time_breaks=time_breaks) %>% .signed_log
+  abc_breaks_ctrl <- .piecewise(.getABC, dat2=dat2, xcols='x1',
+                                time_breaks=time_breaks) %>% .signed_log
+  abc_breaks <- .piecewise(.getABC, dat2=dat2, xcols=c('x1','x2'),
+                           time_breaks=time_breaks) %>% .signed_log
+  abc_overall <- .getABC(dat2, xcols=c('x1','x2')) %>% .signed_log
+
+  #--- b) Trx Slope ----
+  slope_breaks_trx <- (.piecewise(.get_slope, dat2=dat2,
+                                  time_breaks=time_breaks,
+                                  xcols = "x2",
+                                  window_size=window_size,
+                                  retmean=T) * 10) %>% cumsum
+  slope_overall_trx <- .get_slope(dat2, xcols = "x2",
+                                  window_size=window_size,
+                                  retmean=T) * 10
+
+
+  #--- c) Trx-Ctrl Delta Slope ----
+  dslope_breaks <- (.piecewise(.getDeltaSlope, dat2=dat2,
+                               time_breaks=time_breaks,
+                               comp_metric='lfc',
+                               window_size=window_size)*10) %>% cumsum
+  dslope_overall <- .getDeltaSlope(datx=dat2, window_size=window_size,
+                                   comp_metric='lfc', rolling_window = T) * 10
+
+  #--- d) Trx Curvature ----
+  rapid_curv <- .get_second_der(dat2, xcols='x2')
+  #--- e) mRECIST features ----
+  vc_full <- .getmRecistMetrics(dat_nonNorm)
+  #--- f) Curve classification ----
+  curve_class <- .classify_curve(obj=dat2, col='x2',
+                                 nadir.time = x2mrecist$best.response.time, is.vc=TRUE)
+  #--- g) nadir features ----
+  baseline_nadir <- .getNadirMetrics(dat_nonNorm, vc_thresholds=vc_thresholds,
+                                     curve.type=curve_class)
+  #--- h) VC within thresholds ----
+
+
+  #--- Assembl ----
+  feature_mat <- c(.prependname(abc_breaks, "abc"),
+                   .prependname(abc_breaks_trx, "trxauc"),
+                   .prependname(abc_overall, "abc"),
+                   .prependname(slope_breaks_trx, "slope"),
+                   .prependname(slope_overall_trx, "slope"),
+                   .prependname(dslope_breaks, "fcslope"),
+                   .prependname(dslope_overall, "fcslope"),
+                   .prependname(rapid_curv, "2ndder"),
+                   .prependname(vc_full, "vc"),
+                   .prependname(baseline_nadir, "nadir"))
+  feature_mat[is.na(feature_mat)] <- 0
+  return(feature_mat)
+}
+
+#---              internal                          ----####
 ## Aides to help set up for feature engineering
 .split_mrecist <- function(df, ret='mrecist'){
   if(ret=='mrecist'){
@@ -89,8 +233,6 @@
   return(dat2)
 }
 
-
-
 .sanitizeData <- function(dat, factor_levels=NULL){
   factor_cols <- names(factor_levels)
   numeric_cols <- setdiff(names(dat), factor_cols)
@@ -176,151 +318,6 @@
   })
   return(piecewise_res)
 }
-
-
-## mRECIST notes:
-# volume.change -  100*((v_t - V_ini)/V_ini) - volume change in proportion to its original size
-# average.response - cumsum(volume.change)/seq_along(volume.change) - average volume change
-# best.response - minimum volume.change observed; default min.time is 10
-# best.response.time - time when best.response is found
-# best.average.response - minimum average.response observed; default min.time is 10
-# best.average.response.time - time when best.average.response is found
-
-#' getPDXaiMetrics
-#' @description
-#' Calculates a comprehensive set of tumor response features used by PDXai,
-#' including area-under-the-curve metrics, treatment slopes, treatment-control
-#' slope differences, curvature, mRECIST features, curve classification, and
-#' nadir-based features.
-#'
-#' The input data are interpolated onto a unified time grid and smoothed using
-#' a spline before calculating the response metrics. Treatment and control
-#' measurements are expected in columns `x2` (Treatment) and `x1` (Control),
-#' respectively.
-#'
-#' @param dat A data frame containing longitudinal tumor measurements. Must
-#'   contain at least `time`, `x1`, and `x2` columns, where `x1` represents the
-#'   control group and `x2` represents the treatment group. See example data.
-#' @param tbreaks Number of time intervals to use when calculating
-#'   time-dependent metrics. Currently used to determine time points when
-#'   `break.size` is not specified.
-#' @param break.size Optional size of each time interval. If specified,
-#'   `break.size` is used to define the time points instead of `tbreaks`.
-#' @param time_unified Optional numeric vector specifying the time points onto
-#'   which the longitudinal data should be interpolated. If `NULL`, the unique
-#'   observed time points in `dat$time` are used.
-#' @param window_size Size of the rolling window used for calculating slope
-#'   and treatment-control slope metrics.
-#' @param vc_thresholds Numeric vector of volume-change thresholds used for
-#'   calculating nadir-based features. Defaults to `c(-95, -50, 35)`.
-#'
-#' @returns A named numeric vector containing the calculated PDXai features,
-#'   including AUC/ABC, treatment slope, treatment-control slope difference,
-#'   curvature, mRECIST, and nadir metrics. Missing feature values are replaced
-#'   with zero.
-#' @export
-#'
-#' @examples
-#' # Example longitudinal tumor data
-#' dat <- data.frame(
-#'   time = rep(seq(0, 30, by = 5), 2),
-#'   x1 = c(100, 110, 120, 135, 150, 165, 180),
-#'   x2 = c(100, 95, 85, 70, 60, 55, 50)
-#' )
-#'
-#' metrics <- getPDXaiMetrics(dat)
-getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
-                        window_size=5, vc_thresholds=c(-95, -50, 35)){
-  # ids <- names(dfps)
-  # dat <- dfps[[ids[3]]]
-  if(is.null(time_unified)) time_unified <- sort(unique(dat$time))
-  if(!is.null(break.size) & !is.null(tbreaks)) {
-    warning("[tbreaks] and [break.size] were both given, only [break.size] will be use for creating timepoints")
-  }
-  time_breaks <- .getTimepoints(dat, break.size=break.size,
-                                time_unified = time_unified)
-  dat_nonNorm <- .getInterpolation(dat, time_unified)  %>%
-    .fitSpline(., spar=0.3)
-  dat2 <- dat_nonNorm
-  #x1 = control, x2 = treatment
-  x1mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x1,
-                             return.detail = T, min.time = 0)
-  x2mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x2,
-                             return.detail = T, min.time = 0)
-  dat2$x1 <- x1mrecist$volume.change
-  dat2$x2 <- x2mrecist$volume.change
-
-  # dat2 <- .getInterpolation(dat, time_unified)  %>%
-  #   .normalizeVolume  %>%
-  #   .fitSpline(., spar=0.3)
-
-  # .forceXevaPlot(dat2) + xlim(0,60)
-  # baseline_nadir <- .getNadirMetrics(dat2)
-  # baseline_nadir
-
-  # Note: x1=control, x2=treatment
-  .prependname <- function(v, prepend){
-    setNames(v, paste0(prepend, "_", names(v)))
-  }
-
-  #--- a) AUC / ABC ----
-  # piecewise metrics - Trx vs Ctrl lines
-  abc_breaks_trx <- .piecewise(.getABC, dat2=dat2, xcols='x2',
-                               time_breaks=time_breaks) %>% .signed_log
-  abc_breaks_ctrl <- .piecewise(.getABC, dat2=dat2, xcols='x1',
-                                time_breaks=time_breaks) %>% .signed_log
-  abc_breaks <- .piecewise(.getABC, dat2=dat2, xcols=c('x1','x2'),
-                           time_breaks=time_breaks) %>% .signed_log
-  abc_overall <- .getABC(dat2, xcols=c('x1','x2')) %>% .signed_log
-
-  #--- b) Trx Slope ----
-  slope_breaks_trx <- (.piecewise(.get_slope, dat2=dat2,
-                                 time_breaks=time_breaks,
-                                 xcols = "x2",
-                                 window_size=window_size,
-                                 retmean=T) * 10) %>% cumsum
-  slope_overall_trx <- .get_slope(dat2, xcols = "x2",
-                                  window_size=window_size,
-                                  retmean=T) * 10
-
-
-  #--- c) Trx-Ctrl Delta Slope ----
-  dslope_breaks <- (.piecewise(.getDeltaSlope, dat2=dat2,
-                              time_breaks=time_breaks,
-                              comp_metric='lfc',
-                              window_size=window_size)*10) %>% cumsum
-  dslope_overall <- .getDeltaSlope(datx=dat2, window_size=window_size,
-                                   comp_metric='lfc', rolling_window = T) * 10
-
-  #--- d) Trx Curvature ----
-  rapid_curv <- .get_second_der(dat2, xcols='x2')
-  #--- e) mRECIST features ----
-  vc_full <- .getmRecistMetrics(dat_nonNorm)
-  #--- f) Curve classification ----
-  curve_class <- .classify_curve(obj=dat2, col='x2',
-                                 nadir.time = x2mrecist$best.response.time, is.vc=TRUE)
-  #--- g) nadir features ----
-  baseline_nadir <- .getNadirMetrics(dat_nonNorm, vc_thresholds=vc_thresholds,
-                                     curve.type=curve_class)
-  #--- h) VC within thresholds ----
-
-
-  #--- Assembl ----
-  feature_mat <- c(.prependname(abc_breaks, "abc"),
-                   .prependname(abc_breaks_trx, "trxauc"),
-                   .prependname(abc_overall, "abc"),
-                   .prependname(slope_breaks_trx, "slope"),
-                   .prependname(slope_overall_trx, "slope"),
-                   .prependname(dslope_breaks, "fcslope"),
-                   .prependname(dslope_overall, "fcslope"),
-                   .prependname(rapid_curv, "2ndder"),
-                   .prependname(vc_full, "vc"),
-                   .prependname(baseline_nadir, "nadir"))
-  feature_mat[is.na(feature_mat)] <- 0
-  return(feature_mat)
-}
-
-
 
 .classify_curve <- function(obj, col='x2', nadir.time=0, is.vc=TRUE,
                            zero_thresh    = -30,     # vc must go below this to count as a dip

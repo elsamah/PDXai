@@ -1,3 +1,4 @@
+#---              internal                   ----####
 ## Features ABC and AUC
 .getauc <- function(datx, xcols){
   ## Trapezoidal rule to calculate area between linearly interpolated curves
@@ -19,33 +20,18 @@
   return(auc_overlapping_area)
 }
 
-
-# get_mrecist_confusion_matrix(dfps[[train_ds_i]], test_data)
-# i <- dfps[[train_ds_i]][[1]] %>%
-#   dplyr::filter(exp.type == 'treatment')
-# time = i$time, 
-# volume = i$mean
-# min.time=0
-# exdf$volume.change <- .tumorVolumeChange(volume)
-# br <- Xeva:::.getBestResponse(time, Xeva:::.tumorVolumeChange(volume), min.time = min.time)
-# exdf$best.response <- br$value
-# bar <- Xeva:::.getBestResponse(time, Xeva:::.avgResponse(exdf$volume.change), 
-#                                min.time = min.time)
-# exdf$best.average.response <- bar$value
-
-
 .getmRecistMetrics <- function(datx, epsilon=NULL, normalize.vc=F){
   # datx <- dat2
   r1 <- Xeva::mRECIST(time=datx$time, volume = datx$x1, return.detail = T)
   r2 <- Xeva::mRECIST(time=datx$time, volume = datx$x2, return.detail = T)
-  
+
   ## Smallest log2FC for x2/x1 VC: point where Treatment and Control is largest
   r2vc <- r2$volume.change
   r1vc <- r1$volume.change
-  
+
   # Calculate the raw fold-change between volume changes
   if(is.null(epsilon)) epsilon <- abs(min(c(r2vc, r1vc), na.rm=T)) + 0.1
-  
+
   if(normalize.vc){
     # Normalize each arm to its own scale (percent change from start)
     r2vc_norm <- r2vc / abs(r2vc[which(r2vc != 0)[1]]) * 100
@@ -53,15 +39,15 @@
     fc <- r2vc_norm/r1vc_norm
   } else {
     fc <- r2vc/r1vc
-    r2vc_norm <- r2vc 
+    r2vc_norm <- r2vc
     r1vc_norm <- r1vc
   }
-  
+
   # Calculate signed logFC
   vc_fc <- .signed_log(fc, (abs(r2vc_norm) + epsilon) / (abs(r1vc_norm) + epsilon))
   min_fc_idx <- which.min(vc_fc) # Timepoint with smallest volume-change FC
   max_time_idx <- max(which(rowSums(is.na(datx)) == 0)) ## Last timepoint that is comparable
-  
+
   # vc = volume.change
   # fc = log2(fold.change)
   ret_dat <- c("min_vc_fc"=vc_fc[min_fc_idx],                 # Smallest log2FC for x2/x1 VC
@@ -71,7 +57,7 @@
                "min_vc_x2"=.signed_log(r2vc_norm[min_fc_idx]),  # x2 logVC at min_vc_fc_time
                "min_vc_x1"=.signed_log(r1vc_norm[min_fc_idx]),  # x1 logVC at min_vc_fc_time
                "min_vc_fc_timefrac"=round(min_fc_idx/max_time_idx,2)) # Date frac out of all comparable dates corresponding to [min_vc_fc]
-  
+
   return(ret_dat)
 }
 
@@ -88,20 +74,20 @@
     if(is.na(x)) xl[[attr]] <- 0
     return(xl)
   }
-  
+
   # Classify the nadir point
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.response')
-  best_resp_cuts <- cut(trx_mrecist$best.response, 
+  best_resp_cuts <- cut(trx_mrecist$best.response,
                         breaks=c(-Inf, vc_thresholds, Inf)) %>% as.character
   trx_mrecist <- .set_na_to_zero(trx_mrecist, 'best.average.response')
-  best_avg_resp_cuts <- cut(trx_mrecist$best.average.response, 
+  best_avg_resp_cuts <- cut(trx_mrecist$best.average.response,
                             breaks=c(-Inf, -40, -20, 30, Inf))  %>%
     as.character
-  
-  
+
+
   # levels(cut(0, breaks=c(-Inf, vc_thresholds, Inf)))
   # levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
-  
+
   # Assign time to nadir within each zone
   post_vc <- vc[nadir_idx:n]
   postnadir_grp <- cut(mean(post_vc), c(-Inf, vc_thresholds, Inf))
@@ -118,16 +104,16 @@
     rebound_slope <- NA
     max_rebound_slope <- NA
   }
-  
-  
-  
+
+
+
   # Xeva::mRECIST() classification
   # mRecist <- "PD"
   # if (best.response < 35 & best.average.response < 30) mRecist <- "SD"
   # if (best.response < -50 & best.average.response < -20) mRecist <- "PR"
   # if (best.response < -95 & best.average.response < -40) mRecist <- "CR"
-    
-  
+
+
   baseline_nadir <- c('nadir_size'=dat2[1,xcol]* (1+(trx_mrecist$best.response/100)),
                       'nadir_vc'=trx_mrecist$best.response,
                       'nadir_avg_vc'=trx_mrecist$best.average.response,

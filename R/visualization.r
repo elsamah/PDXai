@@ -1,17 +1,56 @@
-.forceXevaPlot <- function(dat2, xlim){
-  X <- tidyr::pivot_longer(dat2, cols=c(x1, x2)) %>%
-    as.data.frame %>%
-    magrittr::set_colnames(., c('time', 'exp.type', 'mean')) %>%
-    dplyr::mutate(exp.type=gsub("x1", "control", exp.type) %>%
-                    gsub("x2", "treatment", .))
-  Xeva:::.plotModelErrorBar(dfp=list("mean"=X))
-}
-
+#---              ggPlotDrugCurve            ----####
+#' ggPlotDrugCurve
+#'
+#' @description Generates a longitudinal plot of tumor volume or tumor volume change for
+#' one or more PDX samples akin to Xeva's plotter. Tumor measurements are interpolated onto a common
+#' time grid, spline-smoothed, and converted to mRECIST volume-change values
+#' when plotting volume change.
+#'
+#' Control and treatment trajectories are shown separately and samples can
+#' optionally be faceted according to a supplied grouping variable.
+#'
+#' @param obj A nested list containing longitudinal tumor data. Data for each
+#'   sample are accessed using `obj[[dataset]][[sampleid]]`.
+#' @param dataset Character vector identifying the dataset(s) containing the
+#'   samples to plot.
+#' @param sampleid Character vector identifying the sample(s) to plot. Must
+#'   correspond to the elements of `dataset`.
+#' @param time_unified Numeric vector specifying the common time points onto
+#'   which tumor measurements are interpolated.
+#' @param plot.type Character string specifying what to plot. `"vc"` plots
+#'   tumor volume change relative to baseline, while other values plot raw
+#'   tumor volume.
+#' @param subtitle Optional character string used as the plot subtitle.
+#' @param thresholds Numeric vector of volume-change thresholds to display as
+#'   horizontal dashed lines when `plot.type = "vc"`. Defaults to
+#'   `c(35, -50, -95)`.
+#' @param alpha Numeric transparency value passed to the curve layers.
+#' @param facet_var Optional vector defining a grouping variable used to facet
+#'   the plot.
+#' @param metadata Optional data frame containing additional metadata to append
+#'   to the interpolated data before plotting.
+#' @param facet_col Optional number of columns for the facet layout.
+#' @param facet_row Number of rows for the facet layout. Defaults to `1`.
+#' @param strip.position Position of the facet strip labels. Passed to
+#'   [ggplot2::facet_wrap()].
+#'
+#' @return A ggplot object containing the tumor response curves.
+#'
+#' @export
+#'
+#' @examples
+#' # Plot tumor volume-change curves for selected samples
+#' p <- ggPlotDrugCurve(
+#'   obj = example_dfps,
+#'   dataset = "training",
+#'   sampleid = "sample1",
+#'   time_unified = seq(0, 60, by = 5)
+#' )
+#'
+#' print(p)
 ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
-                            tbreaks=10, window_size=4,
                             plot.type='vc', subtitle='',
-                            thresholds=c(35, -50, -95),
-                            exp.type=c('treatment', 'control'), alpha=1,
+                            thresholds=c(35, -50, -95), alpha=1,
                             facet_var=NULL, metadata=NULL,
                             facet_col = NULL, facet_row = 1,
                             strip.position='top'){
@@ -82,7 +121,41 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
   return(p)
 }
 
-.getNgg <- function(full_preds, order_by, dfps=NULL,
+#---              getNgg                     ----####
+#' getNgg
+#'
+#' @description Selects samples with the highest values of a specified prediction metric
+#' and optionally generates longitudinal tumor response plots for the
+#' selected samples.
+#'
+#' @param full_preds A data frame containing model predictions and associated
+#'   sample and dataset identifiers.
+#' @param order_by Character string specifying the column in `full_preds` by
+#'   which samples should be ranked.
+#' @param dfps Optional nested list containing the longitudinal tumor data
+#'   required for plotting. Required when `plot = TRUE`.
+#' @param plot Logical indicating whether to generate a tumor response plot
+#'   for the selected samples. Defaults to `FALSE`.
+#' @param n Number of samples to select. If `NA`, all samples are returned.
+#' @param alpha Numeric transparency value passed to the plotting function.
+#' @param facet_var Optional vector defining a grouping variable for plot
+#'   faceting.
+#' @param metadata Optional data frame containing metadata to include in the
+#'   plot.
+#'
+#' @return A data frame containing the selected predictions when `plot = FALSE`,
+#'   or a ggplot object when `plot = TRUE`.
+#'
+#' @export
+#'
+#' @examples
+#' # Select the top five predictions
+#' top_predictions <- getNgg(
+#'   full_preds = predictions,
+#'   order_by = ".pred_PD",
+#'   n = 5
+#' )
+getNgg <- function(full_preds, order_by, dfps=NULL,
                     plot=FALSE, n=1, alpha=1,
                     facet_var=NULL, metadata=NULL){
   if(is.na(n)){
@@ -107,7 +180,29 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
   return(i)
 }
 
-.histogramPredProb <- function(df, verbose=T){
+#---              histogramPredProb          ----####
+#' histogramPredProb
+#'
+#' @description Calculates the maximum predicted class probability for each sample and
+#' displays its distribution as a histogram. Dataset names are converted to
+#' human-readable labels for plotting.
+#'
+#' @param df A data frame containing model prediction probabilities. Columns
+#'   beginning with `.pred_` are interpreted as predicted class probabilities.
+#'   A `dataset` column is required.
+#' @param verbose Logical indicating whether to print the mean and standard
+#'   deviation of the maximum prediction probability. Defaults to `TRUE`.
+#'
+#' @return A ggplot object containing a histogram of maximum prediction
+#'   probabilities by dataset.
+#'
+#' @export
+#'
+#' @examples
+#' # Plot prediction probability distributions
+#' p <- histogramPredProb(predictions)
+#' print(p)
+histogramPredProb <- function(df, verbose=T){
   df2 <- df %>%
     dplyr::mutate(dataset = dplyr::recode(dataset,
                                           "balanced" = "PDXE_Balanced",
@@ -136,8 +231,36 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
           panel.spacing = unit(0, "pt"))
 }
 
-
-.plotAggregateShapWaterfall <- function(shp, remove_category=NULL,
+#---              plotAggregateShapWaterfall ----####
+#' plotAggregateShapWaterfall
+#'
+#' Generates a faceted waterfall plot showing the contribution of individual
+#' features to model predictions across multiple outcomes. SHAP values are
+#' extracted using [shapviz::sv_waterfall()] and displayed with feature labels
+#' and SHAP contribution values.
+#'
+#' @param shp A `shapviz` object containing SHAP values for one or more
+#'   prediction outcomes.
+#' @param remove_category Optional character string identifying a feature
+#'   category to remove from the plot.
+#' @param order_by Character string specifying the outcome whose feature
+#'   ordering should be used as the reference ordering. Defaults to `"CR"`.
+#' @param max_n Maximum number of features to display. Defaults to `13`.
+#'
+#' @return A ggplot object containing the aggregated SHAP waterfall plot,
+#'   with separate facets for each prediction outcome.
+#'
+#' @export
+#'
+#' @examples
+#' # Plot aggregated SHAP feature contributions
+#' p <- plotAggregateShapWaterfall(
+#'   shp = shap_values,
+#'   order_by = "CR",
+#'   max_n = 13
+#' )
+#' print(p)
+plotAggregateShapWaterfall <- function(shp, remove_category=NULL,
                                            order_by='CR', max_n = 13){
   p <- shapviz::sv_waterfall(shp, show_annotation=T)
   data <- lapply(p, function(i) i$data) %>%

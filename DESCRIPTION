@@ -28,6 +28,7 @@ Imports:
     randomForest,
     recipes,
     rsample,
+    shapviz,
     stats,
     tibble,
     tidyr,

@@ -448,10 +448,10 @@ acqres_pred <- predict(acqres_model, dat, type='prob') %>%
                 'dataset'='balanced')
 break.size = 10
 ggs <- lapply(c('CR', 'PR', 'SD', 'PD', 'ND'), function(order_by){
-  .getNgg(full_preds, order_by = paste0('.pred_', order_by), dfps=dfps, plot=T) +
+  getNgg(full_preds, order_by = paste0('.pred_', order_by), dfps=dfps, plot=T) +
     theme(legend.position = "none", title = element_blank())
 })
-ggs[[6]] <- .getNgg(acqres_pred, order_by='.pred_pos', dfps = dfps, plot=T,
+ggs[[6]] <- getNgg(acqres_pred, order_by='.pred_pos', dfps = dfps, plot=T,
                     n=1) +
   labs(subtitle = "Regrowth") +
   theme(legend.position = "none", title = element_blank())
@@ -1066,11 +1066,11 @@ rbind(table(mis_pred_xeva$dataset), table(full_preds$dataset))
 
 facet_lvls <- c('CR', 'PR', 'SD', 'PD')
 ## Predicted vs Reported
-gh1 <- .histogramPredProb(mis_pred_rep) +
+gh1 <- histogramPredProb(mis_pred_rep) +
   ylim(0, 30) +
   theme(plot.margin = unit(c(5, 5, 0, 5), "pt"),
         legend.position = "top")
-gg1 <- .getNgg(mis_pred_rep, order_by = '.pred_CR',
+gg1 <- getNgg(mis_pred_rep, order_by = '.pred_CR',
               dfps = dfps, plot = T, n=NA, alpha=0.5,
               facet_var=as.character(mis_pred_rep$factor)) +
   theme(plot.title = element_blank(),
@@ -1084,11 +1084,11 @@ cp_pred_vs_rep <- cowplot::plot_grid(gh1, gg1, ncol=1, align="v",
 
 
 ## Predicted vs Xeva
-gh2 <- .histogramPredProb(mis_pred_xeva) +
+gh2 <- histogramPredProb(mis_pred_xeva) +
   ylim(0, 30) +
   theme(plot.margin = unit(c(5, 5, 0, 5), "pt"),
         legend.position = "none")
-gg2 <- .getNgg(mis_pred_xeva, order_by = '.pred_CR',
+gg2 <- getNgg(mis_pred_xeva, order_by = '.pred_CR',
                dfps = dfps, plot = T, n=NA, alpha=0.5,
                facet_var=as.character(mis_pred_xeva$factor)) +
   theme(plot.title = element_blank(),
@@ -1135,7 +1135,7 @@ shp <- shapviz::shapviz(model_fit, X_pred=as.matrix(X[idx,]))
 names(shp) <- inv_class_map[names(shp)]
 
 # Plot the curve of interest
-gg_example <- .getNgg(examples[idx,,drop=F], order_by = '.pred_CR',
+gg_example <- getNgg(examples[idx,,drop=F], order_by = '.pred_CR',
                dfps = dfps, plot = T, n=NA, alpha=0.5,
                facet_var=as.character(examples[idx,,drop=F]$factor)) +
   theme(plot.title = element_blank(),
@@ -1147,7 +1147,7 @@ gg_example
 t(example_data[idx,c('nadir_nadir_vc', 'nadir_nadir_avg_vc')])
 
 
-shap_p1 <- .plotAggregateShapWaterfall(shp, remove_category='ND', order_by='PR', max_n=13)
+shap_p1 <- plotAggregateShapWaterfall(shp, remove_category='ND', order_by='PR', max_n=13)
 
 # # Extract the values from the shp waterfall to aggregate them together
 # p <- shapviz::sv_waterfall(shp, show_annotation=T)
@@ -1214,7 +1214,7 @@ grps <- full_preds2 %>%
                 prediction = factor(as.character(prediction), levels=rev(c('PD', 'SD', 'PR', 'CR'))))
 
 # facet_lvls <- levels(cut(seq(0,1,by=0.05), prob_cuts, include.lowest=T  ))
-gg_classes <- .getNgg(grps, order_by = clid, dfps = dfps, plot = T, n=NA, alpha=0.5,
+gg_classes <- getNgg(grps, order_by = clid, dfps = dfps, plot = T, n=NA, alpha=0.5,
                       facet_var=NULL, metadata=dplyr::select(grps, c(pcuts, prediction))) +
   facet_grid(rows = vars(prediction),cols = vars(pcuts),drop = FALSE) +
   labs(subtitle='Best prediction mapping', title='',
