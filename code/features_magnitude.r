@@ -137,7 +137,7 @@
                       "postnadir_grp"=postnadir_grp,
                       "postnadir_rebound_magnitude"=rebound_magnitude,
                       "postnadir_rebound_slope"=rebound_slope,
-                      "postnadir_max_rebound_slope"=max_rebound_slope,
-                      "mrecist"=trx_mrecist$mRECIST)
+                      "postnadir_max_rebound_slope"=max_rebound_slope)#,
+                      #"mrecist"=trx_mrecist$mRECIST)
   return(baseline_nadir)
 }

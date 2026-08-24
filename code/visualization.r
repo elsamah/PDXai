@@ -3,7 +3,9 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
                             plot.type='vc', subtitle='',
                             thresholds=c(35, -50, -95),
                             exp.type=c('treatment', 'control'), alpha=1,
-                            facet_var=NULL, metadata=NULL){
+                            facet_var=NULL, metadata=NULL,
+                            facet_col = NULL, facet_row = 1,
+                            strip.position='top'){
   # dataset <- train_ds_i
   # sampleid <- sample.id
   # obj <- dfps
@@ -65,7 +67,8 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
   if(!is.null(facet_var)){
     # p <- p + facet_wrap(~facet, labeller = as_labeller(setNames(as.character(unique(facet_var)), unique(facet_var))))
     # simpler alternative if you don't need a custom labeller:
-    p <- p + facet_wrap(~ facet,, nrow = 1, drop = FALSE)
+    p <- p + facet_wrap(~ facet,, nrow = facet_row, ncol=facet_col, 
+                        strip.position=strip.position, drop = FALSE)
   }
   return(p)
 }

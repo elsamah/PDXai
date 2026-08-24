@@ -2,6 +2,8 @@
 #### plotPDX ####
 library(zoo)
 library(Xeva)
+library(ggplot2)
+library(cowplot)
 library(tidyverse)
 library(openxlsx)
 library(pbapply)
@@ -28,6 +30,7 @@ exp_use <- 'batch'  # for xeva_mcgill
 ## Checks to make sure the control and treatment arm both have at least
 # these many timepoint measurements
 min_timepoints <- 2
+max_timepoints <- 60
 
 # Organize dataset train/test/external
 train_ds_i <- 'balanced'
@@ -53,10 +56,13 @@ source("~/git/PDXai/code/features_magnitude.r")
 source("~/git/PDXai/code/features_slope.r")
 source("~/git/PDXai/code/classifier.r")
 source("~/git/PDXai/code/visualization.r")
+.cleanse <- function(x){ 
+  gsub("^nadir_", "", x) %>% gsub("_x", "", .) %>% gsub(" =.*", "", .) %>% gsub("_$", "", .)
+  }
 
 ##############################################
 #-----------------------------------------####
-#--- Raw data ----------------------------####
+#---               Raw data               ####
 xeva <- readRDS("~/Downloads/Xeva_PDXE.rds")
 xeva_mcgill <- readRDS("~/Downloads/Xeva_McGill.rds")
 xeva_pred <- xeva_mcgill
@@ -106,8 +112,8 @@ datasets <- list("balanced"=training_anno,
 #                  "Response"=byl719.truthxlsx$X2))
 
 #-----------------------------------------####
-#--- Data Setup --------------------------####
-time_unified <- seq(0, 60, by=2)
+#---              Data Setup              ####
+time_unified <- seq(0, max_timepoints, by=2)
 dfps <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
   if(ds_i == 'cfi945'){
     dfps_i <- apply(datasets[[ds_i]]$batch.patients, 1, function(bpid){
@@ -130,7 +136,9 @@ dfps <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
         getExperiment(object=xeva_pred, 
                       patient.id=bpid['patient'], 
                       batch=bpid['batch'],
-                      drug=datasets[[ds_i]]$drug, control.name='H2O')$batch %>%
+                      drug=datasets[[ds_i]]$drug, 
+                      control.name='H2O',
+                      max.time=max_timepoints)$batch %>%
           dplyr::mutate(drug.name = datasets[[ds_i]]$drug)
       }
     }) %>% setNames(., batch.patient.map$batch)
@@ -143,7 +151,8 @@ dfps <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
     }
     dfps_i <- apply(datasets[[ds_i]], 1, function(ds_row_i){
       getExperiment(object=xeva, patient.id=ds_row_i['patient_id'],
-                    drug=ds_row_i['drug'], control.name=control_name)$batch 
+                    drug=ds_row_i['drug'], control.name=control_name,
+                    max.time=max_timepoints)$batch 
     }) %>% 
       setNames(., uids)
   }
@@ -158,8 +167,11 @@ dfps <- lapply(names(datasets) %>% setNames(.,.), function(ds_i){
 })
 saveRDS(dfps, file="~/git/PDXai/data/dfps.rds")
 
+# dfps <- readRDS(file="~/git/PDXai/data/dfps.rds")
 if(add_balanced_nd_cohort){
   dfps_nds <- unlist(dfps_nd, recursive=F)
+  dfps_nds<- dfps_nds[which(!sapply(dfps_nds, is.null))]
+  # sapply(dfps_nds, dim) %>% do.call(rbind, .)
   dfps$balanced <- c(dfps$balance, dfps_nds)
   nd_df <- data.frame(dataset='balanced',
                       UID=names(dfps_nds),
@@ -211,7 +223,9 @@ data_grps <- list("train"=train_data,
 if(file.exists(acqres_f)){
   acqres_model <- readRDS(acqres_f)
 } else {
-  acqres_model <- .train_acquired_resistance(train_data)
+  acqres_model <- .train_acquired_resistance(
+    data=dplyr::filter(train_data, !grepl("ND|PD$", mrecist))
+    )
   saveRDS(acqres_model, file=acqres_f)
 }
 data_grps <- lapply(data_grps, function(dat, model){
@@ -292,10 +306,31 @@ V <- Vmethods
 #   table(factor(i, levels=c('CR', 'PR', 'SD', 'PD')))
 # }) %>% t %>% as.data.frame
 # V$xgboost$pred %>% head
+D <- feature_mats[[dataset]] %>% t %>% as.data.frame %>%
+  dplyr::select(nadir_nadir_vc, nadir_nadir_avg_vc) %>% 
+  tibble::rownames_to_column("samples") 
+D2 <- dplyr::filter(V$rf$full_preds, dataset == dataset) %>%
+  dplyr::select(samples, xeva, prediction, reported) %>%
+  dplyr::left_join(D, by='samples') %>%
+  dplyr::mutate(nadir_nadir_avg_vc=as.numeric(nadir_nadir_avg_vc),
+                nadir_nadir_vc=as.numeric(nadir_nadir_vc)) %>%
+  dplyr::mutate(mismatch = prediction != reported)
+ggplot(D2, aes(x=nadir_nadir_vc, y=nadir_nadir_avg_vc, col=xeva)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = TRUE, color = "black", linetype = "dashed", inherit.aes = FALSE,
+              aes(x=nadir_nadir_vc, y=nadir_nadir_avg_vc)) +
+  xlim(-100,100) + ylim(-100,100) + 
+  ggrepel::geom_label_repel(aes(label = samples), size = 2, max.overlaps = 10) +
+  cowplot::theme_cowplot()
+sampleid <- 'LEE011.X-1835'
+dataset <- 'balanced'
+dplyr::filter(V$rf$full_preds, samples == sampleid)
+ggPlotDrugCurve(obj = dfps, dataset = dataset,
+                sampleid=sampleid, time_unified = time_unified) 
 
 #-----------------------------------------####
-#---           Fig 1. Overview            ----
-#---   1.a) Datasets                      ----
+#--- Fig. 1) Overview   ----------------- ####
+#---    1.a) Datasets                     ----
 mis <- Xeva::modelInfo(xeva)
 
 ggs_stats <- lapply(names(datasets) %>% setNames(., .), function(ds_id){
@@ -401,7 +436,7 @@ ggs_stats <- lapply(names(datasets) %>% setNames(., .), function(ds_id){
 
 cp_stats <- cowplot::plot_grid(plotlist=ggs_stats, ncol=3, labels = c('B', 'C', 'D'))
 
-#---   1.b) Example DR-curves             ----
+#---    1.b) Example DR-curves            ----
 V <- Vmethods
 full_preds <- V$rf$full_preds
 
@@ -435,12 +470,23 @@ cowplot::plot_grid(cp_stats, cp_curves, nrow=2, rel_heights = c(1.2, 1))
 dev.off()
 
 #-----------------------------------------####
-#---  Supp.Fig. 1) Treatment-Control Arm  ----
+#--- Supp. Fig. 1) Treatment-Control Arm  ----
+data_grps2 <- list("balanced"=rbind(data_grps[[1]], data_grps[[2]]),
+                   "paclitaxel_byl719"=data_grps[[3]])
 method='rf'
 full_preds <- V[[method]]$full_preds
 preds_spl <- split(full_preds, f=full_preds$prediction)
-x_df <- preds_spl$ND %>% dplyr::filter(dataset != 'balanced') 
+x_df <- preds_spl$ND %>% dplyr::filter(dataset != 'balanced')
+x_df <- dplyr::arrange(full_preds, desc(.pred_ND)) %>% 
+  dplyr::mutate(xeva = as.character(xeva)) %>%
+  dplyr::filter(reported != "ND") %>% 
+  dplyr::filter(.pred_ND >= 0.2) %>%
+  dplyr::group_by(prediction) %>%
+  dplyr::slice_head(n = 3) %>%
+  dplyr::ungroup() %>%
+  dplyr::group_split(prediction) 
 
+names(x_df) <- sapply(x_df, function(i) i$prediction[1])
 
 # p_df <- preds_spl[['CR']]
 # idx_matrix <- matrix(sample(seq_len(nrow(p_df))), ncol=2)
@@ -473,14 +519,14 @@ x_df <- preds_spl$ND %>% dplyr::filter(dataset != 'balanced')
 # ggPlotDrugCurve(list("sim"=dfps_simulated), dataset='sim', sampleid = '1', time_unified)
 
 
-
-X <- hardhat::forge(data_grps2[[row['dataset']]][row['samples'],,drop=F],
-                    blueprint = workflows::extract_mold(Vmethods[[method]]$model)$blueprint)$predictors
-model_fit <- hardhat::extract_fit_engine(Vmethods[[method]]$model)
-shp <- shapviz::shapviz(model_fit, X_pred=as.matrix(X))
-names(shp) <- inv_class_map[names(shp)]
-shap_p <- .plotAggregateShapWaterfall(shp, order_by='PD', max_n=13)
-shap_p
+# 
+# X <- hardhat::forge(data_grps2[[row['dataset']]][row['samples'],,drop=F],
+#                     blueprint = workflows::extract_mold(Vmethods[[method]]$model)$blueprint)$predictors
+# model_fit <- hardhat::extract_fit_engine(Vmethods[[method]]$model)
+# shp <- shapviz::shapviz(model_fit, X_pred=as.matrix(X))
+# names(shp) <- inv_class_map[names(shp)]
+# shap_p <- .plotAggregateShapWaterfall(shp, order_by='PD', max_n=13)
+# shap_p
 
 build_prob_plot <- function(row, show_ylab=FALSE){
   probs <- as.data.frame(t(row)) %>%
@@ -534,34 +580,49 @@ build_curve_plot <- function(row, dfps, time_unified, show_ylab=FALSE){
   }
   p
 }
+build_group_grid <- function(df_group, dfps, time_unified, show_ylab=TRUE){
+  n <- nrow(df_group)
+  ggs <- lapply(seq_len(n), function(rowidx){
+    row <- unlist(df_group[rowidx, ])
+    cowplot::plot_grid(
+      build_prob_plot(row, show_ylab = (rowidx == 1 & show_ylab)),
+      build_label_strip(row),
+      build_curve_plot(row, dfps, time_unified, show_ylab = (rowidx == 1 & show_ylab)),
+      ncol = 1, align = 'v',
+      rel_heights = c(0.35, 0.08, 0.57)
+    )
+  })
+  cowplot::plot_grid(plotlist = ggs, nrow = 1)
+}
 
-
-
-ggs <- lapply(seq_len(nrow(x_df)), function(rowidx){
-  row <- unlist(x_df[rowidx,])
-  res <- cowplot::plot_grid(
-    build_prob_plot(row, show_ylab = (rowidx == 1)),
-    build_label_strip(row),
-    build_curve_plot(row, dfps, time_unified, show_ylab = (rowidx == 1)),
-    ncol = 1, align = 'v',
-    rel_heights = c(0.35, 0.08, 0.57)
-  )
+group_order <- setNames(c("ND", "PD", "PR", "SD"), LETTERS[1:4])
+group_grids <- lapply(seq_along(group_order), function(gidx){
+  g <- group_order[gidx]
+  lab <- names(group_order)[gidx]
+  show_ylab <- !(gidx %in% c(2, 4))
+  build_group_grid(x_df[[g]], dfps, time_unified, 
+                   show_ylab=show_ylab) + labs(tag=lab)
 })
-gg <- cowplot::plot_grid(plotlist=ggs, nrow=1)
+
+gg <- cowplot::plot_grid(plotlist = group_grids,
+                         ncol = 2, 
+                         rel_widths = c(2,3,2,3),
+                         label_size = 14)
+
 x_lab <- ggdraw() + draw_label("Time", size = 14)
-legend_source <- ggPlotDrugCurve(dfps, dataset = x_df$dataset[1],
-                                 sampleid = x_df$samples[1], time_unified) +
+legend_source <- ggPlotDrugCurve(dfps, dataset = x_df[[1]]$dataset[1],
+                                 sampleid = x_df[[1]]$samples[1], time_unified) +
   theme(legend.position = "bottom")
 shared_legend <- cowplot::get_legend(legend_source)
 
 
 gg_final <- plot_grid(gg, x_lab, shared_legend,  ncol = 1, rel_heights = c(1, 0.05, 0.05))
-pdf(file.path(outdir, "Sfigure4_NC_classification.pdf"), height = 8, width = 10)
+pdf(file.path(outdir, "Sfigure1_NC_classification.pdf"), height = 8, width = 10)
 gg_final
 dev.off()
 
 
-#--- Supp. Fig. 2)  Feature distributions ####
+#--- Supp. Fig. 2) Feature distributions  ####
 time_unified <- seq(0, 60, by=2)
 dataset <- 'balanced'
 control_name <- 'untreated'
@@ -664,7 +725,7 @@ perf_summary <- sapply(V, function(i) as.matrix(i$perf)) %>% round(., 3) %>%
 
 # ── 1. Config ──────────────────────────────────────────────────────────────────
 ML_MODELS <- c("xeva", "multilogr", "lda", "ensvm", "rbfsvm", "polysvm", "rf", "xgboost", "nnet")
-MODEL_LABELS <- setNames(c("Xeva", "Multilog", "LDA", "Linear-SVM", "RBF-SVM", 
+MODEL_LABELS <- setNames(c("PDX-mRECIST", "Multilog", "LDA", "Linear-SVM", "RBF-SVM", 
                            "Poly-SVM", "RF", "XGBoost", "NNet"), ML_MODELS)
 
 SUMMARY_METRICS <- c("Balanced_Accuracy", "Macro_F1", "Accuracy", "Kappa")
@@ -914,10 +975,11 @@ aggregate_imp <- list(dplyr::select(ensvm_imp, -StDev),
   mutate(mean_rank = rowMeans(across(-Variable))) %>%
   arrange(desc(mean_rank)) %>%
   slice_head(n = n_top)
-feature_order <- aggregate_imp$Variable   # most -> least important, consensus-wise
+feature_order <- .cleanse(aggregate_imp$Variable)   # most -> least important, consensus-wise
 
 ## 3. PANEL A -- Linear SVM permutation importance (+ SD error bars)
 p_svm <- ensvm_imp %>%
+  dplyr::mutate(Variable = .cleanse(Variable)) %>%
   dplyr::filter(Variable %in% feature_order) %>%
   dplyr::mutate(Variable = factor(Variable, levels = rev(feature_order))) %>%
   ggplot(aes(x = Importance, y = Variable)) +
@@ -930,6 +992,7 @@ p_svm <- ensvm_imp %>%
 
 ## 4. PANEL B -- Random Forest Gini importance
 p_rf <- rf_imp %>%
+  dplyr::mutate(Variable = .cleanse(Variable)) %>%
   dplyr::filter(Variable %in% feature_order) %>%
   dplyr::mutate(Variable = factor(Variable, levels = rev(feature_order))) %>%
   ggplot(aes(x = MeanDecreaseGini, y = Variable)) +
@@ -941,6 +1004,7 @@ p_rf <- rf_imp %>%
 
 ## 5. PANEL C -- XGBoost mean |SHAP| faceted by class
 p_xgb <- reshape2::melt(xgb_imp) %>%
+  dplyr::mutate(Variable = .cleanse(Variable)) %>%
   dplyr::filter(Variable %in% feature_order) %>%
   dplyr::mutate(Variable = factor(Variable, levels = rev(feature_order)),
                 variable = gsub("Class_", "", variable)) %>%
@@ -1047,11 +1111,11 @@ inv_class_map <- setNames(names(class_map), class_map)
 
 # Take top example from each misclassified group
 examples <- mis_pred_xeva %>%
-  dplyr::group_by(factor) %>%
+  dplyr::group_by(factor) #%>%
   dplyr::slice_min(order_by = pmax(.pred_CR, .pred_PD, .pred_PR, .pred_SD),
             n = 3) %>%
   ungroup()
-# examples <- mis_pred_xeva
+examples <- mis_pred_xeva
 
 # Extract the input matrix values for each example
 data_grps2 <- list("balanced"=rbind(data_grps[[1]], data_grps[[2]]),
@@ -1062,8 +1126,8 @@ example_data <- apply(examples, 1, function(e){
   do.call(rbind, .)
 
 # Extract the SHAP values using XGBoost for the example data
-idx <- 9 # paclitaxel_byl719 BYL719.X-1993
-
+idx <- 0 #balanced BYL719 + LEE011.X-5975; paclitaxel_byl719 BYL719.X-1993
+idx <- grep("LEE011.X-1835", examples$samples) # balanced LEE011.X-1835
 X <- hardhat::forge(example_data,
                     blueprint = workflows::extract_mold(Vmethods[[method]]$model)$blueprint)$predictors
 model_fit <- hardhat::extract_fit_engine(Vmethods[[method]]$model)
@@ -1142,9 +1206,10 @@ cowplot::plot_grid(plotlist=list(cp_pred_vs_rep, cp_pred_vs_xeva, cp1), ncol=1,
 dev.off()
 
 #-----------------------------------------####
-#---  Supp.Fig. 3) Edge cases             ----
+#--- Supp.Fig. 2) Edge cases              ----
 clid <- 'pred_prob'
 grps <- full_preds2 %>% 
+  dplyr::filter(prediction != 'ND') %>%
   dplyr::mutate(pcuts = cut(!!rlang::sym(clid), prob_cuts, include.lowest=T),
                 prediction = factor(as.character(prediction), levels=rev(c('PD', 'SD', 'PR', 'CR'))))
 
@@ -1161,7 +1226,7 @@ pdf(file.path(outdir, "Sfigure2_curves_prob_train.pdf"), width = 12, height = 9)
 gg_classes
 dev.off()
 
-#---  Supp.Fig. 4) Xeva BR Misclass       ----
+#--- Supp.Fig. 3) Xeva BR Misclass        ----
 # Extract the feature matrices for all datasets in mis_pred_xeva
 df <- data.frame("dsid"=rep(names(data_grps[1:3]), sapply(data_grps[1:3], nrow)),
                  "samples"=as.character(unlist(sapply(data_grps[1:3], rownames)))) %>%
@@ -1246,7 +1311,10 @@ dev.off()
 
 #-----------------------------------------####
 #--- Fig. 5) Comparison with PDX-McGill   ####
-mcgill_pred <- V$rf$pred
+mcgill_pred <- V$rf$pred 
+prob_cols <- grep(".pred_[CR|PD|PR|SD]", colnames(mcgill_pred), value=T)
+class_cols <- c(PD = "#9C3F00", SD = "#F4A261",
+                PR = "#56B4E9", CR = "#00507A")
 
 # Obtain best avg response for 14-day period
 bars <- sapply(dfps$cfi945, function(dfpred){
@@ -1260,6 +1328,9 @@ bars <- sapply(dfps$cfi945, function(dfpred){
   return(bar)
 })
 mcgill_pred$bar <- bars
+mcgill_pred <- mcgill_pred %>%
+  dplyr::filter(pred != 'ND') %>%
+  dplyr::select(-.pred_ND)
 normalize_bar_by_pred <- function(df, bar_col = "bar", pred_col = "pred") {
   df %>%
     group_by(.data[[pred_col]]) %>%
@@ -1276,11 +1347,11 @@ mcgill_pred$pred_prob <- as.numeric(mcgill_pred$pred_prob)
 
 mcgill_pred <- mcgill_pred %>%
   dplyr::mutate(bar_response = ifelse(as.numeric(bar) < 0, 'S', 'R'),
-                pdxai = c('SD'='R', 'PD'='R', 'PR'='S', 'CR'='S')[as.character(pred)])
+                pdxai = c('SD'='R', 'PD'='R', 'PR'='S', 'CR'='S')[as.character(pred)]) %>%
+  dplyr::filter(!grepl("Gemcitabine", patient))
+
 discordant_samples <- mcgill_pred %>% 
-  dplyr::filter(.,
-                !grepl("Gemcitabine", patient),
-                pdxai != bar_response)  %>%
+  dplyr::filter(pdxai != bar_response)  %>%
   dplyr::pull(patient)
 cat(paste(discordant_samples, collapse="\n"))
 
@@ -1301,58 +1372,74 @@ gg_violin <- ggplot(mcgill_pred, aes(x = pred, y = bar)) +
                                size = 2.5) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey30") +
   scale_colour_manual(values = c(Match = "black",
-                                 Mismatch = "#CC79A7"),
-                      guide = "none") +
+                                 Mismatch = "#CC79A7")) +
   coord_cartesian(ylim = c(NA, 250)) +
   labs(x = "Predicted Class",
        y = "BAR") +
-  theme_classic(base_size = 12)
+  theme_classic(base_size = 12) +
+  theme(legend.position = "top",
+        legend.direction = "horizontal")
 
 
 #---   Plot the discordant curves         ----
 ## Drug-response curves of discordant samples
 pred_i <- mcgill_pred[match(discordant_samples, mcgill_pred$patient),]
+pred_i <- pred_i[order(-as.numeric(pred_i$bar)), ]          # highest BAR first
+discordant_samples_ordered <- pred_i$patient                # keep sample order in sync
+
 facets <- apply(pred_i, 1, function(i) paste0(i['pred'], '; Bar ', round(as.numeric(i['bar']), 2)))
+pred_i$label <- factor(pred_i$label, levels = pred_i$label)  # lock facet order to BAR order
+
 gg_discordant <- ggPlotDrugCurve(obj = dfps, 
-                                 dataset = rep('cfi945', length(discordant_samples)), 
-                                 sampleid = discordant_samples,
+                                 dataset = rep('cfi945', length(discordant_samples_ordered)), 
+                                 sampleid = discordant_samples_ordered,
                                  time_unified = time_unified, 
                                  plot.type = 'vc', 
                                  thresholds=c(30, -30, -70),
                                  alpha=1,
-                                 facet_var = pred_i$label) +
+                                 facet_var = pred_i$label,
+                                 facet_col=1, facet_row=NULL, strip.position = 'right') +
   theme(plot.title = element_blank(),
         legend.position = 'bottom', 
         legend.direction = 'horizontal',
         strip.background = element_blank(),
-        strip.text = element_text(size = 8,
-                                  angle = 0,
-                                  hjust = 0))
+        strip.text = element_text(size = 8, angle = 0, hjust = 0))
 
 
 #---   Plot probability of R/S vs BAR     ----
-prob_cols <- grep(".pred_[CR|PD|PR|SD]", colnames(pred_i), value=T)
 pred_i <-   pred_i %>% rowwise() %>% 
   dplyr::mutate(pred_prob = max(c_across(all_of(prob_cols))),
                 pred_prob_RS = max(.pred_CR + .pred_PR, 
                                    .pred_PD + .pred_SD),
                 label = gsub("\\.", "\n", patient))
+label_df <- pred_i %>%
+  dplyr::filter(patient %in% discordant_samples_ordered) %>%
+  dplyr::mutate(patient = factor(patient, levels = rev(discordant_samples_ordered))) %>%
+  dplyr::arrange(patient) %>%
+  dplyr::mutate(label_x = 0.9)
+label_df$label_y <- rev(seq(from = 0.95 * max(label_df$bar),
+                            to = 0.95 * min(label_df$bar),
+                            length.out = nrow(label_df)))
 
 gg_bar_prob <- ggplot(pred_i, aes(x = pred_prob_RS, y = bar, colour = pred)) +
   geom_hline(yintercept = 0, linetype = "dashed", colour = "grey70") +
   geom_point(size = 3) +
-  ggrepel::geom_text_repel(aes(label = label),
-                           size = 2.8,
-                           max.overlaps = Inf,
-                           box.padding = 0.3,
-                           point.padding = 0.2,
-                           segment.color = "grey70",
-                           segment.size = 0.3) +
-  scale_colour_manual(values = c(PD = "#9C3F00",
-                                 SD = "#F4A261",
-                                 PR = "#56B4E9",
-                                 CR = "#00507A"),
-                      name = "Response") +
+  # Connecting lines
+  geom_segment(data = label_df, aes(x = pred_prob_RS, y = bar,
+                                    xend = label_x, yend = label_y,
+                                    colour=pred),
+               inherit.aes = FALSE, linewidth = 0.3) +
+  geom_text(data = label_df, aes(x = label_x, y = label_y, 
+                                 label = label, colour=pred),
+            inherit.aes = FALSE, hjust = 0, size = 2.8) +
+  # ggrepel::geom_text_repel(aes(label = label),
+  #                          size = 2.8,
+  #                          max.overlaps = Inf,
+  #                          box.padding = 0.3,
+  #                          point.padding = 0.2,
+  #                          segment.color = "grey70",
+  #                          segment.size = 0.3) +
+  scale_colour_manual(values = class_cols, name="Response") +
   labs(x = "Predicted response probability",
        y = "BAR score") +
   xlim(0.3, 1) +
@@ -1364,11 +1451,13 @@ gg_bar_prob <- ggplot(pred_i, aes(x = pred_prob_RS, y = bar, colour = pred)) +
 message("mean=", round(mean(pred_i$pred_prob), 3), "; median=", round(median(pred_i$pred_prob),3))
 
 
-cp1 <- cowplot::plot_grid(plotlist = list(gg_violin, gg_bar_prob), nrow=1, 
-                          align = 'hv',   labels = c("A", "B"))
-pdf(file.path(outdir, "figure5_mcgill.pdf"), height = 8, width = 10)
-cowplot::plot_grid(plotlist = list(cp1, gg_discordant), ncol=1,
-                   align='h',   labels = c('', "C"))
+left_col <- cowplot::plot_grid(gg_violin, gg_bar_prob, ncol = 1, 
+                               align = 'v', labels = c("A", "B"))
+
+pdf(file.path(outdir, "figure5_mcgill.pdf"), height = 9, width = 8)
+cowplot::plot_grid(left_col, gg_discordant, ncol = 2, 
+                   rel_widths = c(1.3, 1),   # adjust if C needs more/less horizontal room
+                   align = 'h', labels = c('', "C"))
 dev.off()
 
 
@@ -1380,124 +1469,4 @@ dev.off()
 #   lapply(., head, n=20)
 
 
-
-#### d ####
-a <- c('MLtest.Balanced_Accuracy', 'MLtest.Macro_F1', 'MLtest.Kappa')
-b <- c('MLext.Balanced_Accuracy', 'MLext.Macro_F1', 'MLext.Kappa')
-x = (1-perf_summary[c(a),]) %>%
-  apply(., 1, rank) %>%
-  rowMeans
-y = (1-perf_summary[c(b),]) %>%
-  apply(., 1, rank) %>%
-  rowMeans
-
-#-----------------------------------------####
-#--- Fig. 5) Visualize Incorrect Class ---####
-full_preds <- V$rf$full_preds
-nonmatch_preds <- V$rf$nonmatching_preds
-nonmatch_preds$prediction <- as.character(nonmatch_preds$prediction)
-nonmatch_preds$reported <- as.character(nonmatch_preds$reported)
-toplot <- nonmatch_preds[which((nonmatch_preds$prediction == 'PD') &
-                                 (nonmatch_preds$prediction != nonmatch_preds$reported) &
-                                 (nonmatch_preds$prediction != nonmatch_preds$xeva)),]
-toplot <- nonmatch_preds[which((nonmatch_preds$xeva == nonmatch_preds$reported) &
-                                 (nonmatch_preds$prediction != nonmatch_preds$xeva)),]
-toplot <- nonmatch_preds[which((nonmatch_preds$prediction != nonmatch_preds$xeva) &
-                                 (nonmatch_preds$reported != nonmatch_preds$prediction) &
-                                 (nonmatch_preds$reported != nonmatch_preds$xeva)),]# %>%
-  # dplyr::filter(., reported=='PR')
-toplot <- dplyr::filter(nonmatch_preds, reported=='PR')
-pdxplots <- apply(dplyr::slice_head(toplot, n=30), 1, function(nm_i){
-  tryCatch({
-    subtitle <- paste0("Pred=", nm_i['prediction'], 
-                       "; Given=", nm_i['reported'],
-                       "; Xeva=", nm_i['xeva'])
-    p1 <- ggPlotDrugCurve(obj = dfps, 
-                    dataset = nm_i['dataset'], 
-                    sampleid = nm_i['samples'],
-                    time_unified = time_unified, 
-                    plot.type = 'vc', 
-                    subtitle = subtitle, 
-                    thresholds=c(30, -30, -70))
-    p2 <- ggPlotDrugCurve(obj = dfps, 
-                          dataset = nm_i['dataset'], 
-                          sampleid = nm_i['samples'],
-                          time_unified = time_unified, 
-                          plot.type = 'volume', 
-                          subtitle = subtitle)
-    p1 + p2
-    p1
-    # Xeva::plotPDX(xeva, 
-    #               drug =gsub("\\..*", "", nm_i['samples']), #datasets[[nm_i['dataset']]]$drug, 
-    #               vol.normal = TRUE, 
-    #               model.id = NULL,
-    #               #control.col = "#a6611a",
-    #               #treatment.col = "#018571", 
-    #               major.line.size = 1, 
-    #               patient.id =gsub("^.*\\.", "", nm_i['samples']),
-    #               control.name = control_name,
-    #               max.time = 60,
-    #               SE.plot = "ribbon",
-    #               title = paste0(nm_i['dataset'], "_", nm_i['samples'])) +
-    #   labs(subtitle=subtitle) +
-    #   ylim(-2,8) + xlim(0,60)
-  }, error=function(e){NULL})
-})
-
-pdf(file.path(outdir, "nonmatching_preds.rf.pdf"), width = 20, height = 20)
-cowplot::plot_grid(plotlist=pdxplots)
-dev.off()
-
-
-#############################
-#### Plot Single Patient ####
-patient_id = datasets$paclitaxel$patient_id[36]
-patient_id = datasets$paclitaxel$patient_id[31]
-
-# patient_id='X-1921'
-Xeva::plotPDX(xeva, 
-              # model.id = NULL, 
-              # drug = datasets$paclitaxel$drug,
-              patient.id =patient_id)
-Xeva::plotPDX(xeva, 
-              drug = datasets$paclitaxel$drug, 
-              vol.normal = FALSE, 
-              model.id = NULL,
-              #control.col = "#a6611a",
-              #treatment.col = "#018571", 
-              major.line.size = 1, 
-              patient.id =patient_id,
-              control.name = control_name,
-              #max.time = 50, 
-              SE.plot = "ribbon",
-              title = patient_id)
-
-idx <- c(1:30)
-bpids <- datasets[['cfi945']]$batch.patients#[idx,]
-bpids$pred <- cfi945_pred$predictions
-pdf("~/Desktop/x.pdf", height = 20, width = 20)
-lapply(idx, function(i){
-  Xeva::plotPDX(xeva_945, drug = 'CFI-400945', 
-                vol.normal = T, 
-                model.id = NULL,
-                #control.col = "#a6611a",
-                #treatment.col = "#018571", 
-                major.line.size = 1, 
-                patient.id =bpids$patient[i],
-                batch=bpids$batch[i],
-                control.name = 'H2O',
-                max.time = 60,
-                SE.plot = "ribbon",
-                title = paste0(bpids$patient[i], " - ", cfi945_pred$predictions[i])) +
-    ylim(-2,8)
-}) %>%
-  cowplot::plot_grid(plotlist=.)
-
-dev.off()
-
-
-
-###############################
-#### Create Feature Matrix ####
-# time_unified <- seq(0, max(sapply(dfps, function(i) max(i$time))), by=2)
 

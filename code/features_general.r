@@ -99,16 +99,16 @@
 }
 
 .sanitizeData <- function(dat, factor_levels=NULL){
+  factor_cols <- names(factor_levels)
   numeric_cols <- setdiff(names(dat), factor_cols)
   dat_clean <- dat %>%
     dplyr::mutate(across(all_of(numeric_cols), as.numeric)) %>%
     dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.infinite(.x), NA, .x))) %>%
     dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.nan(.x), NA, .x))) %>%
-    dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.na(.x), median(.x, na.rm = TRUE), .x))) %>%
-    dplyr::mutate(nadir_mrecist = factor(nadir_mrecist, levels=c('CR', 'PD', 'PR', 'SD', 'ND')))
-  if(any(is.na(dat_clean$nadir_mrecist))) dat_clean$nadir_mrecist[is.na(dat_clean$nadir_mrecist)] <- 'SD'
+    dplyr::mutate(across(all_of(numeric_cols), ~ifelse(is.na(.x), median(.x, na.rm = TRUE), .x))) #%>%
+    # dplyr::mutate(nadir_mrecist = factor(nadir_mrecist, levels=c('CR', 'PD', 'PR', 'SD', 'ND')))
+  # if(any(is.na(dat_clean$nadir_mrecist))) dat_clean$nadir_mrecist[is.na(dat_clean$nadir_mrecist)] <- 'SD'
   
-  factor_cols <- names(factor_levels)
   for(i in factor_cols){
     dat_clean[,i] <- factor(as.character(dat_clean[,i]), factor_levels[[i]])
   }
@@ -138,12 +138,11 @@
 # levels(cut(0, breaks=c(-Inf, c(-70, -30, 30), Inf)))
 # levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
 .validateData <- function(dat, truthdf=NULL, na.val=NA, remove_na=FALSE, 
-                          factor_cols = c("nadir_nadir_cuts", "nadir_nadir_avg_cuts", "nadir_mrecist"),
                           factor_levels = "default"){
   if(factor_levels=='default'){
     factor_levels <- list('nadir_nadir_cuts'=levels(cut(0, breaks=c(-Inf, -70, -30, 30, Inf))),
-                          'nadir_nadir_avg_cuts'=levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf))),
-                          'nadir_mrecist'=c('CR', 'PR', 'SD', 'PD', 'ND'))
+                          'nadir_nadir_avg_cuts'=levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf))))#,
+                          # 'nadir_mrecist'=c('CR', 'PR', 'SD', 'PD', 'ND'))
   }
   # dat <- ext_data[,col_idx]
   # truthdf = datasets[[test_ds_i]]
@@ -207,6 +206,7 @@
   dat_nonNorm <- .getInterpolation(dat, time_unified)  %>%
     .fitSpline(., spar=0.3)
   dat2 <- dat_nonNorm
+  #x1 = control, x2 = treatment
   x1mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x1, 
                              return.detail = T, min.time = 0)
   x2mrecist <- Xeva::mRECIST(time=dat_nonNorm$time, volume = dat_nonNorm$x2, 
@@ -229,12 +229,12 @@
   
   #--- a) AUC / ABC ----
   # piecewise metrics - Trx vs Ctrl lines
-  abc_breaks <- .piecewise(.getABC, dat2=dat2, xcols='x1',
-                           time_breaks=time_breaks) %>% .signed_log
-  abc_breaks_ctrl <- .piecewise(.getABC, dat2=dat2, xcols='x2',
-                                time_breaks=time_breaks) %>% .signed_log
-  abc_breaks_trx <- .piecewise(.getABC, dat2=dat2, xcols=c('x1','x2'),
+  abc_breaks_trx <- .piecewise(.getABC, dat2=dat2, xcols='x2',
                                time_breaks=time_breaks) %>% .signed_log
+  abc_breaks_ctrl <- .piecewise(.getABC, dat2=dat2, xcols='x1',
+                                time_breaks=time_breaks) %>% .signed_log
+  abc_breaks <- .piecewise(.getABC, dat2=dat2, xcols=c('x1','x2'),
+                           time_breaks=time_breaks) %>% .signed_log
   abc_overall <- .getABC(dat2, xcols=c('x1','x2')) %>% .signed_log
   
   #--- b) Trx Slope ----

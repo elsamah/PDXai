@@ -22,8 +22,9 @@ outfile="~/git/PDXai/data/dfps_nds.rds"
 set.seed(1234)
 
 max_size=200
+max_timepoints=60
 class_nsize=40  # How many curves to generate for each class
-time_unified <- seq(0, 60, by=2)
+time_unified <- seq(0, max_timepoints, by=2)
 vc_thresholds <- c(-70, -30, 30)
 training_anno <- read.table(file="~/git/PDXai/ref/balanced_training_ids_5.csv",
                             sep=",", header=T) %>%
@@ -36,7 +37,8 @@ training_spl <- split(training_anno, f=gsub("[+-]", "", training_anno$Response))
 uids <- training_anno$UID
 dfps_nd <- apply(training_anno, 1, function(ds_row_i){
   getExperiment(object=xeva, patient.id=ds_row_i['patient_id'],
-                drug=ds_row_i['drug'], control.name=control_name)$batch 
+                drug=ds_row_i['drug'], control.name=control_name,
+                max.time=max_timepoints)$batch 
 }) %>% 
   setNames(., uids)
 
@@ -50,9 +52,8 @@ dfps_nd <- apply(training_anno, 1, function(ds_row_i){
   return(res)
 }
 
-# dfps_nds <- lapply(training_spl[c('PD', 'CR', 'PR', 'SD')], function(p_df){
-dfps_nds <- lapply(training_spl[c('CR', 'PR', 'SD')], function(p_df){
-  p_df <- training_spl[c('CR', 'PR', 'SD')][[1]]
+dfps_nds <- lapply(training_spl[c('PD', 'CR', 'PR', 'SD')], function(p_df){
+# dfps_nds <- lapply(training_spl[c('CR', 'PR', 'SD')], function(p_df){
   idx_matrix <- suppressWarnings(matrix(sample(seq_len(nrow(p_df)), replace = T, 
                                                size = (max_size*2)), ncol=2))
   ids <- apply(idx_matrix, 1, function(idx_i){
@@ -91,6 +92,9 @@ dfps_nds <- lapply(training_spl[c('CR', 'PR', 'SD')], function(p_df){
   
   return(dfps_simulated[selected_ids])
 })
+dfps_nds <- lapply(dfps_nds, function(dfp_i){
+  dfp_i[which(!sapply(dfp_i, is.null))]
+})
 saveRDS(dfps_nds, file=outfile)
 
 
@@ -104,4 +108,8 @@ saveRDS(dfps_nds, file=outfile)
 
 
 # get_confusion_matrix(V$rf$model, feature, method='rf')
-# ggPlotDrugCurve(list("sim"=dfps_simulated), dataset='sim', sampleid = names(dfps_simulated)[1], time_unified)
+idx <- 30
+lapply(names(dfps_nds), function(dataset){
+  ggPlotDrugCurve(dfps_nds, dataset=dataset, sampleid = names(dfps_nds[[dataset]])[idx], time_unified)
+}) %>%
+  cowplot::plot_grid(plotlist=., nrow=1)
