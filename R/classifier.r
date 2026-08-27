@@ -346,9 +346,9 @@ take_aggregate_pred <- function(data, prediction, use.prob=FALSE){
       } else {
         ires <- ires %>%
           dplyr::mutate(
-            pred = prob_cols[which.max(c_across(all_of(prob_cols)))] %>%
+            pred = prob_cols[which.max(dplyr::c_across(all_of(prob_cols)))] %>%
               gsub(".pred_", "", .),
-            pred_prob   = max(c_across(all_of(prob_cols)))
+            pred_prob   = max(dplyr::c_across(all_of(prob_cols)))
           )
       }
       return(unlist(ires))

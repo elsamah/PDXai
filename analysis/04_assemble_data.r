@@ -20,7 +20,7 @@ pred_data <- validateData(pred_data[,col_idx])
 # 11. Split Training Data
 # ------------------------------------------------------------------------------
 ## Split training data into 80/20 split
-set.seed(1234)
+set.seed(seed)
 train_index <- caret::createDataPartition(data$mrecist, p = 0.8, list = FALSE)
 train_data <- data[train_index, ]
 test_data <- data[-train_index, ]

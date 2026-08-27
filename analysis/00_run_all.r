@@ -1,6 +1,5 @@
 # Load package
 library(PDXai)
-setwd("~/git/PDXai")
 
 # ------------------------------------------------------------------------------
 # Configuration
@@ -11,6 +10,7 @@ setwd("~/git/PDXai")
 #   "batch" = use the batch-level average across replicates
 exp_use <- "batch"
 control_name <- 'untreated'
+seed <- 1234
 
 # Minimum number of timepoints required for both control and treatment arms.
 min_timepoints <- 2
@@ -41,6 +41,7 @@ path_to_xeva_mcgill <- "~/Downloads/Xeva_McGill.rds"
 
 # Project directories
 pdir <- '/Users/rquevedo/Projects/mcgaha/pdxai'
+data_dir <- file.path(pdir, "data")
 outdir <- file.path(pdir, "results")
 modelsdir <- file.path(pdir, "models")
 Vmethods_f <- file.path(modelsdir, "Vmethods.mcgill.rds")
@@ -51,6 +52,7 @@ outf <- 'Vmethods_performance'
 # Run Pipeline
 # ------------------------------------------------------------------------------
 # Run analysis pipeline
+for(d in c(data_dir, outdir, modelsdir)) dir.create(d, recursive = T, showWarnings = F)
 source("analysis/01_load_data.r")
 source("analysis/02_build_dfps.r")
 source("analysis/03_calculate_features.r")

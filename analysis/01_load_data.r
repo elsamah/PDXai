@@ -23,10 +23,10 @@ batch.patient.map <- data.frame(
 patient.id <- gsub("\\..*", "", batch)
 batch.patient.map <- data.frame("batch"=batch, "patient"=patient.id)
 
-external_anno <- PDXai::external_anno
-training_anno <- PDXai::training_anno
-dfps_nd <- PDXai::dfps_nd
-dfps <- PDXai::dfps
+data("external_anno", package="PDXai")
+data("training_anno", package="PDXai")
+data("dfps_nd", package="PDXai")
+data("dfps", package="PDXai")
 
 # ------------------------------------------------------------------------------
 # 6. Define Datasets

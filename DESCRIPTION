@@ -11,6 +11,7 @@ RoxygenNote: 8.0.0
 Imports: 
     caret,
     cowplot,
+    discrim,
     dplyr,
     generics,
     ggfittext,

@@ -33,13 +33,13 @@
     tree_depth = tune::tune(),
     sample_size = 0.8
     # mtry = 0.8
-  ) |>
-    set_engine("xgboost", verbosity = 0) |>
-    set_mode("classification")
+  ) %>%
+    parsnip::set_engine("xgboost", verbosity = 0) %>%
+    parsnip::set_mode("classification")
 
   # Workflow
-  xgb_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  xgb_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(xgb_spec)
 
   # CV folds — equivalent to your ctrl
@@ -80,25 +80,23 @@
 
   train_data$mrecist <- factor(train_data$mrecist)
 
-  rf_spec <- rand_forest(
+  rf_spec <- parsnip::rand_forest(
     mtry = tune::tune(),
     trees = 500,        # fixed — equivalent to RF default
     min_n = tune::tune()      # min samples to split, replaces nodesize
-  ) |>
-    set_engine("randomForest") |>
-    set_mode("classification")
+  ) %>%
+    parsnip::set_engine("randomForest") %>%
+    parsnip::set_mode("classification")
 
-  rf_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  rf_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(rf_spec)
 
   folds <- rsample::vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
 
   if (is.null(tune_grid)) {
-    tune_grid <- expand.grid(
-      mtry = c(2, 4, 6, 8, 10),
-      min_n = c(1, 5, 10)         # caret's rf fixed this at 1 — now you can tune it
-    )
+    tune_grid <- expand.grid(mtry = c(2, 4, 6, 8, 10),
+                             min_n = c(1, 5, 10))
   }
 
   rf_res <- tune::tune_grid(
@@ -112,11 +110,9 @@
   final_wf <- tune::finalize_workflow(rf_wf, best_params)
   final_model <- generics::fit(final_wf, data = train_data)
 
-  return(list(
-    model = final_model,
-    tune_result = rf_res,
-    best_params = best_params
-  ))
+  return(list(model = final_model,
+              tune_result = rf_res,
+              best_params = best_params))
 }
 
 .nnet <- function(train_data, tune_grid = NULL) {
@@ -124,16 +120,16 @@
 
   train_data$mrecist <- factor(train_data$mrecist)
 
-  nnet_spec <- mlp(
+  nnet_spec <- parsnip::mlp(
     hidden_units = tune::tune(),
     penalty = tune::tune(),   # weight decay equivalent
     epochs = 1000
-  ) |>
-    set_engine("nnet", trace = FALSE) |>
-    set_mode("classification")
+  ) %>%
+    parsnip::set_engine("nnet", trace = FALSE) %>%
+    parsnip::set_mode("classification")
 
-  nnet_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  nnet_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(nnet_spec)
 
   folds <- rsample::vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
@@ -171,27 +167,27 @@
   svm_spec <- switch(method,
                      "linear" = {
                        message("Training a Linear SVM...")
-                       svm_linear(cost = tune::tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
+                       parsnip::svm_linear(cost = tune::tune()) %>%
+                         parsnip::set_engine("kernlab") %>%
+                         parsnip::set_mode("classification")
                      },
                      "radial" = {
                        message("Training a Radial Basis Function SVM...")
-                       svm_rbf(cost = tune::tune(), rbf_sigma = tune::tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
+                       parsnip::svm_rbf(cost = tune::tune(), rbf_sigma = tune::tune()) %>%
+                         parsnip::set_engine("kernlab") %>%
+                         parsnip::set_mode("classification")
                      },
                      "poly" = {
                        message("Training a Polynomial SVM...")
-                       svm_poly(cost = tune::tune(), degree = tune::tune(), scale_factor = tune::tune()) |>
-                         set_engine("kernlab") |>
-                         set_mode("classification")
+                       parsnip::svm_poly(cost = tune::tune(), degree = tune::tune(), scale_factor = tune::tune()) %>%
+                         parsnip::set_engine("kernlab") %>%
+                         parsnip::set_mode("classification")
                      },
                      stop("method must be one of: 'linear', 'radial', 'poly'")
   )
 
-  svm_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  svm_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(svm_spec)
 
   folds <- rsample::vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
@@ -237,18 +233,18 @@
   train_data$mrecist <- factor(train_data$mrecist)
 
   # LDA has no tunable hyperparameters
-  lda_spec <- discrim_linear() |>
-    set_engine("MASS") |>
-    set_mode("classification")
+  lda_spec <- parsnip::discrim_linear() %>%
+    parsnip::set_engine("MASS") %>%
+    parsnip::set_mode("classification")
 
-  lda_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  lda_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(lda_spec)
 
   folds <- rsample::vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)
 
   # fit_resamples instead of tune_grid — nothing to tune
-  lda_res <- fit_resamples(
+  lda_res <- tune::fit_resamples(
     lda_wf,
     resamples = folds,
     metrics = yardstick::metric_set(yardstick::accuracy, yardstick::roc_auc)
@@ -269,12 +265,12 @@
   train_data$mrecist <- factor(train_data$mrecist)
 
   # penalty = L2 regularization (equivalent to multinom's decay)
-  mlr_spec <- multinom_reg(penalty = tune::tune()) |>
-    set_engine("nnet", trace = FALSE) |>
-    set_mode("classification")
+  mlr_spec <- parsnip::multinom_reg(penalty = tune::tune()) %>%
+    parsnip::set_engine("nnet", trace = FALSE) %>%
+    parsnip::set_mode("classification")
 
-  mlr_wf <- workflow() |>
-    workflows::add_formula(mrecist ~ .) |>
+  mlr_wf <- workflows::workflow() %>%
+    workflows::add_formula(mrecist ~ .) %>%
     workflows::add_model(mlr_spec)
 
   folds <- rsample::vfold_cv(train_data, v = 10, repeats = 3, strata = mrecist)

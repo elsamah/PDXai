@@ -204,7 +204,7 @@ histogramPredProb <- function(df, verbose=T){
                                           "balanced" = "PDXE_Balanced",
                                           "paclitaxel_byl719" = "PDXE_Validation")) %>%
     rowwise() %>%
-    dplyr::mutate(pred_prob = max(c_across(all_of(grep(".pred_", colnames(.), value=T)))))
+    dplyr::mutate(pred_prob = max(dplyr::c_across(all_of(grep(".pred_", colnames(.), value=T)))))
 
   if(verbose){
     message(round(mean(df2$pred_prob), 3), " +/- ", round(sd(df2$pred_prob), 3))

@@ -7,18 +7,18 @@ if(file.exists(Vmethods_f)){
   message("Readng to Vmethods")
   Vmethods <- readRDS(file=Vmethods_f)
 } else {
-  set.seed(1234)
+  set.seed(seed)
   Vmethods <- lapply(methods, function(method){
     ## Train ML classifier
     # model <- Vmethods[[method]]$model
-    model <- train_model(.split_mrecist(data_grps$train, ret='mrecist'), method=method)$model
+    model <- train_model(PDXai:::.split_mrecist(data_grps$train, ret='mrecist'), method=method)$model
 
     ## Report the performance metrics for our classifier and mRECIST
-    tdata_res <- get_confusion_matrix(model, data_grps$test, method=method)
-    edata_res <- get_confusion_matrix(model, data_grps$external, method=method)
+    tdata_res <- get_confusion_matrix(model, data_grps$test)
+    edata_res <- get_confusion_matrix(model, data_grps$external)
     tdata_mr_res <- get_mrecist_confusion_matrix(dfps[[train_ds_i]], data_grps$test)
     edata_mr_res <- get_mrecist_confusion_matrix(dfps[[test_ds_i]], data_grps$external)
-    cfi945_pred <- get_confusion_matrix(model, data_grps$predict, method=method, get_cm = FALSE)
+    cfi945_pred <- get_confusion_matrix(model, data_grps$predict, get_cm = FALSE)
     # cbind(test_data[,c('nadir_mrecist', 'mrecist')], data.frame("x"=tdata_mr_res$predictions)) %>% View
 
     if(exp_use == 'model') {
@@ -29,9 +29,9 @@ if(file.exists(Vmethods_f)){
       prob_cols <- grep(".pred_[CR|PD|PR|SD]", colnames(cfi945_pred$predictions), value=T)
       pred <- data.frame("patient"=rownames(pred_data)) %>%
         cbind(., cfi945_pred$predictions) %>%
-        rowwise() %>%
+        dplyr::rowwise() %>%
         dplyr::mutate(pred = .pred_class,
-                      pred_prob = max(c_across(all_of(prob_cols))))
+                      pred_prob = max(dplyr::c_across(all_of(prob_cols))))
 
     }
 

@@ -441,7 +441,7 @@ df_ml <- df_long %>%
 dplyr::filter(df_long, dataset == 'MLext') %>% # 'MLext', 'MLtest'
   tidyr::pivot_wider(names_from = model, values_from = value) %>%
   dplyr::rowwise() %>%
-  dplyr::mutate(count = sum(c_across(-c(metric, dataset, xeva)) >= xeva))
+  dplyr::mutate(count = sum(dplyr::c_across(-c(metric, dataset, xeva)) >= xeva))
 
 # ── 4. Panel A — summary metrics dot plot ─────────────────────────────────────
 panel_a_data <- df_ml %>%
@@ -724,8 +724,8 @@ mis_pred_rep <- dplyr::filter(full_preds,
   dplyr::mutate(factor=paste0(prediction, "_", reported)) %>%
   dplyr::filter(!grepl("ND", factor))
 top_preds <- mis_pred_rep %>%
-  rowwise() %>%
-  dplyr::mutate(top_pred = max(c_across(starts_with(".pred_") & !matches("ND")))) %>%
+  dplyr::rowwise() %>%
+  dplyr::mutate(top_pred = max(dplyr::c_across(starts_with(".pred_") & !matches("ND")))) %>%
   dplyr::pull(top_pred)
 message(round(mean(top_preds),3), " +/- " , round(sd(top_preds),3))
 rbind(table(mis_pred_rep$dataset), table(full_preds$dataset))
@@ -1034,8 +1034,8 @@ cat(paste(discordant_samples, collapse="\n"))
 
 split(mcgill_pred, f=(mcgill_pred$bar_response == mcgill_pred$pdxai))
 #---   Violin plot of the BAR scores      ####
-mcgill_pred <- mcgill_pred %>% rowwise() %>%
-  dplyr::mutate(pred_prob = max(c_across(all_of(prob_cols))),
+mcgill_pred <- mcgill_pred %>% dplyr::rowwise() %>%
+  dplyr::mutate(pred_prob = max(dplyr::c_across(all_of(prob_cols))),
                 pred_prob_RS = max(.pred_CR + .pred_PR,
                                    .pred_PD + .pred_SD),
                 label = gsub("\\.", "\n", patient),
@@ -1083,8 +1083,8 @@ gg_discordant <- ggPlotDrugCurve(obj = dfps,
 
 
 #---   Plot probability of R/S vs BAR     ----
-pred_i <-   pred_i %>% rowwise() %>%
-  dplyr::mutate(pred_prob = max(c_across(all_of(prob_cols))),
+pred_i <-   pred_i %>% dplyr::rowwise() %>%
+  dplyr::mutate(pred_prob = max(dplyr::c_across(all_of(prob_cols))),
                 pred_prob_RS = max(.pred_CR + .pred_PR,
                                    .pred_PD + .pred_SD),
                 label = gsub("\\.", "\n", patient))

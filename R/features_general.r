@@ -135,6 +135,71 @@ getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
   return(feature_mat)
 }
 
+#---              validateData                      ----####
+# levels(cut(0, breaks=c(-Inf, c(-70, -30, 30), Inf)))
+# levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
+#' validateData
+#'
+#' @description Sanitizes the input dataset, replaces missing values, and adds a
+#' classification response (`mrecist`) column derived from a truth dataset.
+#'
+#' @param dat A data frame
+#' @param truthdf Optional data frame containing the ground-truth response
+#'   information. If supplied, it must contain either a `UID` or `patient_id`
+#'   column and a `Response` column. The response values are matched to
+#'   `dat` using the row names of `dat`.
+#' @param na.val A value used to replace `NA` values in `dat` after
+#'   sanitization. Defaults to `NA`.
+#' @param remove_na Logical indicating whether rows with missing values in the
+#'   resulting `mrecist` column should be removed. Defaults to `FALSE`.
+#' @param factor_levels A list defining the factor levels used during data
+#'   sanitization. The default value, `"default"`, uses predefined cut points
+#'   for `nadir_nadir_cuts` and `nadir_nadir_avg_cuts`.
+#'
+#' @returns A data frame containing the sanitized input data with an `mrecist`
+#'   column containing the matched ground-truth response. If `truthdf` is
+#'   `NULL`, `mrecist` is filled with `NA`. If `remove_na = TRUE`, rows with
+#'   missing `mrecist` values are removed.
+#'
+#' @export
+validateData <- function(dat, truthdf=NULL, na.val=NA, remove_na=FALSE,
+                         factor_levels = "default"){
+  if(factor_levels=='default'){
+    factor_levels <- list('nadir_nadir_cuts'=levels(cut(0, breaks=c(-Inf, -70, -30, 30, Inf))),
+                          'nadir_nadir_avg_cuts'=levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf))))#,
+    # 'nadir_mrecist'=c('CR', 'PR', 'SD', 'PD', 'ND'))
+  }
+  # dat <- ext_data[,col_idx]
+  # truthdf = datasets[[test_ds_i]]
+  # remove_na = TRUE
+  dat <- as.data.frame(.sanitizeData(dat, factor_levels=factor_levels))
+  if(any(is.na(dat))) dat[is.na(dat)] <- na.val
+
+  # # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
+  # if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
+  # dat[dat < (-1*max_noninf)] <- (-1 * max_noninf)
+  # dat[dat > max_noninf] <- (1 * max_noninf)
+
+  # truthdf <- datasets[[train_ds_i]]$classification
+  if(is.null(truthdf)){
+    dat$mrecist <- NA
+  } else {
+    if('UID' %in% colnames(truthdf)){
+      uids <-truthdf$UID
+    } else {
+      uids <-truthdf$patient_id
+    }
+    dat$mrecist <- factor(setNames(truthdf$Response, uids)[rownames(dat)])
+  }
+  if(any(is.na(dat$mrecist)) & remove_na){
+    warning("NA's found in the mrecist column, removing entries...")
+    dat <- dat[-which(is.na(dat$mrecist)),]
+  }
+
+  colnames(dat) <- make.names(colnames(dat))
+  return(dat)
+}
+
 #---              internal                          ----####
 ## Aides to help set up for feature engineering
 .split_mrecist <- function(df, ret='mrecist'){
@@ -262,44 +327,6 @@ getPDXaiMetrics <- function(dat, tbreaks=5, break.size=NULL, time_unified=NULL,
     ifelse(!grepl("[a-zA-Z]$", .), paste0(., "_x"), .) %>%
     gsub("\\(|\\]", "", .) %>% gsub(",", "-to", .)
   return(dat_clean)
-}
-
-# levels(cut(0, breaks=c(-Inf, c(-70, -30, 30), Inf)))
-# levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf)))
-.validateData <- function(dat, truthdf=NULL, na.val=NA, remove_na=FALSE,
-                          factor_levels = "default"){
-  if(factor_levels=='default'){
-    factor_levels <- list('nadir_nadir_cuts'=levels(cut(0, breaks=c(-Inf, -70, -30, 30, Inf))),
-                          'nadir_nadir_avg_cuts'=levels(cut(0, breaks=c(-Inf, -40, -20, 30, Inf))))#,
-                          # 'nadir_mrecist'=c('CR', 'PR', 'SD', 'PD', 'ND'))
-  }
-  # dat <- ext_data[,col_idx]
-  # truthdf = datasets[[test_ds_i]]
-  # remove_na = TRUE
-  dat <- as.data.frame(.sanitizeData(dat, factor_levels=factor_levels))
-  if(any(is.na(dat))) dat[is.na(dat)] <- na.val
-
-  # # if(any(is.infinite(as.matrix(dat))) & max_noninf!= 1000) max_noninf <- max(dat[-is.infinite(as.matrix(dat))])
-  # if(max_noninf > 1000) warning(paste0("max_noninf is ", max_noninf))
-  # dat[dat < (-1*max_noninf)] <- (-1 * max_noninf)
-  # dat[dat > max_noninf] <- (1 * max_noninf)
-
-  # truthdf <- datasets[[train_ds_i]]$classification
-  if(is.null(truthdf)){
-    dat$mrecist <- NA
-  } else {
-    if('UID' %in% colnames(truthdf)){
-      uids <-truthdf$UID
-    } else {
-      uids <-truthdf$patient_id
-    }
-    dat$mrecist <- factor(setNames(truthdf$Response, uids)[rownames(dat)])
-  }
-  if(any(is.na(dat$mrecist)) & remove_na){
-    warning("NA's found in the mrecist column, removing entries...")
-    dat <- dat[-which(is.na(dat$mrecist)),]
-  }
-  return(dat)
 }
 
 .piecewise <- function(fun, dat2, time_breaks, ...){
