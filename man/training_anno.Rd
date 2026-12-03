@@ -11,7 +11,7 @@ A data frame containing sample identifiers and response labels.
 Internal PDXai dataset.
 }
 \usage{
-data(training_anno)
+training_anno
 }
 \description{
 Response annotations for the PDXai training dataset.

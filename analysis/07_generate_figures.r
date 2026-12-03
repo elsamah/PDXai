@@ -1,71 +1,89 @@
+V <- V_cal
+full_preds <- V$rf$full_preds
+
 #-----------------------------------------####
 #--- Fig. 1) Overview   ----------------- ####
+
+.strip <- function(x) sub("\\.m[0-9]*$", "", as.character(x))
+.parse_ids <- function(ids, cohort) {
+  ids <- .strip(ids)
+  if (cohort == "mcgill") {
+    data.frame(id = ids, patient = sub("\\..*", "", ids), drug = sub("^.*\\.", "", ids))
+  } else {
+    data.frame(id = ids,
+               patient = sub("^.*?\\.(X-[0-9]*)", "\\1", ids),
+               drug    = sub("^(.*)\\.X[-0-9]*$", "\\1", ids))
+  }
+}
+
 #---    1.a) Datasets                     ----
 mis <- Xeva::modelInfo(xeva)
+tissue_map <- setNames(mis$tissue.name, paste(mis$drug, mis$patient.id))
+sim_lab <- setNames(as.character(nd_df$Response), .strip(nd_df$UID))     # simulated id -> ND / PD
 
-ggs_stats <- lapply(names(datasets) %>% setNames(., .), function(ds_id){
-  print(ds_id)
-  # ds_id <- 'balanced'
-  # idx <- 1
-  if(ds_id == 'cfi945'){
-    bars <- sapply(dfps[[ds_id]], function(dfpred){
-      # BestAvgResponse was calculated as the minimum of the average of ∆Vt from t = 0 to t for t ≥ 14 days.
-      # dfpred = dfps$cfi945[[1]]
-      dftreat <- split(dfpred, f=dfpred$exp.type)$treatment
-      vc <- Xeva:::.tumorVolumeChange(dftreat$mean)
-      avg_resp <- Xeva:::.avgResponse(vc)
-      bar <- Xeva:::.getBestResponse(dftreat$time, avg_resp,
-                                     min.time = 14)$value
-      return(bar)
-    })
-    resp <- ifelse(bars > 0, 'Resistant', 'Sensitive')
-    savage_ds <- datasets[[ds_id]]$batch.patients %>%
-      tibble::column_to_rownames("batch")
-    ids <- intersect(names(resp), rownames(savage_ds))
-    df <- data.frame('patient'= savage_ds[ids,'patient'],
-                     'drug'= gsub("^.*\\.", "", rownames(savage_ds[ids,,drop=F])),
-                     'tissue'='Breast',
-                     'response'=resp[ids],
-                     'acqres'=NA)
-    ds_id <- 'PDX_McGill'
+# one row per post-QC curve: patient, drug, tissue, response, acqres, source
+.pdxe_panel <- function(ds_i) {
+  ids <- .strip(names(dfps[[ds_i]]))
+  ann <- datasets[[ds_i]]; ann$id <- .strip(ann$UID)
+  is_sim <- ids %in% names(sim_lab)
+  p <- .parse_ids(ids, "pdxe")
+  raw <- as.character(ann$Response[match(ids, ann$id)])
+  raw[is_sim] <- sim_lab[ids[is_sim]]
+  data.frame(id = ids, patient = p$patient, drug = p$drug,
+             tissue   = unname(tissue_map[paste(p$drug, p$patient)]),
+             response = gsub("[-+]", "", raw),
+             acqres   = ifelse(grepl("[-+]", raw) & !is_sim, sub(".*?([-+]).*", "\\1", raw), NA),
+             source   = ifelse(is_sim, "simulated", "real"),
+             stringsAsFactors = FALSE)
+}
 
-  } else {
-    df <- apply(datasets[[ds_id]], 1, function(ds_i){
-      if(ds_i['drug'] == 'Simulated'){
-        pid <- 'Simulated_patient'
-        did <- 'Simulated_drug'
-        tissue <- 'Simulated'
-      } else {
-        pid <- as.character(gsub("^.*?\\.(X-[0-9]*)", "\\1", ds_i['UID']))
-        did <- as.character(gsub("^(.*)\\.X[-0-9]*$", "\\1", ds_i['UID']))
-        tissue <- dplyr::filter(mis,
-                                patient.id == pid &
-                                  drug == did) %>%
-          dplyr::pull(tissue.name)
-      }
+# McGill: Sensitive / Resistant from the best average response of the treated arm (as before)
+.mcgill_panel <- function(ds_i) {
+  # BestAvgResponse = minimum of the average of dVt from t = 0 to t, for t >= 14 days
+  bars <- sapply(dfps[[ds_i]], function(dfpred) {
+    dftreat <- split(dfpred, f = dfpred$exp.type)$treatment
+    vc <- Xeva:::.tumorVolumeChange(dftreat$mean)
+    avg_resp <- Xeva:::.avgResponse(vc)
+    Xeva:::.getBestResponse(dftreat$time, avg_resp, min.time = 14)$value
+  })
+  ids <- .strip(names(bars))
+  p <- .parse_ids(ids, "mcgill")
+  data.frame(id = ids, patient = p$patient, drug = p$drug, tissue = "Breast",
+             response = ifelse(bars > 0, "Resistant", "Sensitive"), acqres = NA,
+             source = "real", stringsAsFactors = FALSE)
+}
 
-      c('patient'= pid,
-        'drug'= did,
-        'tissue'=tissue,
-        'response'=as.character(gsub("[-+]", "", ds_i['Response'])),
-        'acqres'=as.character(gsub(".*?([-+])", "\\1", ds_i['Response'])))
-    }) %>% t %>% as.data.frame
-    if(any(!grepl("[\\+\\-]", df$acqres))){
-      df[which(!grepl("[\\+\\-]", df$acqres)),'acqres'] <- NA
-    }
-    if(ds_id == 'paclitaxel_byl719') ds_id <- 'PDXE_Validation'
-    if(ds_id == 'balanced') ds_id <- 'PDXE_Balanced'
+panels <- list(PDXE_Balanced   = .pdxe_panel(train_ds_i),
+               PDXE_Validation = .pdxe_panel(test_ds_i),
+               PDX_McGill      = .mcgill_panel(predict_ds_i))
 
+# ---- check against cohort_tables.csv ("2 curves passing QC") -----------------
+ct_f <- file.path(outdir, "cohort_tables.csv")
+if (file.exists(ct_f)) {
+  ct <- read.csv(ct_f, stringsAsFactors = FALSE)
+  for (co in names(panels)) {
+    d <- panels[[co]]; d <- d[d$source == "real", ]
+    r <- ct[ct$cohort == co & grepl("^2 ", ct$stage), ]
+    mine <- c(curves = nrow(d), patients = length(unique(d$patient)), drugs = length(unique(d$drug)),
+              tissues = length(unique(d$tissue)))
+    if (nrow(r) != 1) { warning(co, ": no unique 'curves passing QC' row in cohort_tables.csv"); next }
+    ref <- unlist(r[1, names(mine)])
+    bad <- names(mine)[!is.na(ref) & mine != ref]
+    if (length(bad)) warning(co, ": Fig. 1 differs from cohort_tables.csv in ", paste(bad, collapse = ", "),
+                             " (figure ", paste(mine[bad], collapse = "/"), " vs table ",
+                             paste(ref[bad], collapse = "/"), ")")
+    else message(co, ": Fig. 1 matches cohort_tables.csv (", paste(names(mine), mine, collapse = ", "), ")")
   }
+} else warning("cohort_tables.csv not found in outdir: run 06e_cohort_tables.r first to enable the check")
 
-  cnt_a <- apply(dplyr::select(df, -c('response', 'acqres')), 2, function(i) length(unique(i)))
-  cnt_b <- apply(dplyr::select(df, c('response', 'acqres')), 2, table) %>% unlist
+# ---- one stacked panel pair per cohort ----------------------------------------
+ggs_stats <- lapply(names(panels) %>% setNames(., .), function(ds_id) {
+  df <- panels[[ds_id]]
+  real <- df[df$source == "real", ]
 
-  # --- cnt_a: unique counts of patient/drug/tissue ---
-  cnt_a_df <- data.frame(
-    category = names(cnt_a),
-    n = as.integer(cnt_a)
-  ) %>%
+  cnt_a_df <- data.frame(category = c("patient", "drug", "tissue"),
+                         n = c(length(unique(real$patient)), length(unique(real$drug)),
+                               length(unique(real$tissue)))) %>%
     mutate(category = factor(category, levels = category[order(n)]))
 
   p_a <- ggplot(cnt_a_df, aes(x = n, y = category)) +
@@ -75,41 +93,33 @@ ggs_stats <- lapply(names(datasets) %>% setNames(., .), function(ds_id){
     labs(x = NULL, y = NULL, title = ds_id) +
     cowplot::theme_cowplot()
 
-  # --- cnt_b: response / acqres category counts (from before) ---
+  lv <- rev(c("PD", "SD", "PR", "CR", "ND", "+", "-", "Sensitive", "Resistant"))
   cnt_b_df <- bind_rows(
-    df %>% count(category = response) %>% mutate(variable = "response"),
-    df %>% count(category = acqres)   %>% mutate(variable = "acqres")
-  ) %>%
-    mutate(category = factor(category, levels = rev(c('PD', 'SD', 'PR', 'CR', 'ND', '+', '-', 'Sensitive', 'Resistant'))),
-           variable = factor(variable, levels = rev(c('response', 'acqres')))) %>%
-    dplyr::filter(!is.na(category))
+    df   %>% count(category = response, source) %>% mutate(variable = "response"),
+    real %>% count(category = acqres,   source) %>% mutate(variable = "acqres")) %>%
+    filter(!is.na(category)) %>%
+    mutate(category = factor(category, levels = lv),
+           fillv = ifelse(variable == "acqres", "acqres",
+                          ifelse(source == "simulated", "response (simulated)", "response (real)")))
+  tot <- cnt_b_df %>% group_by(category, variable) %>% summarise(n = sum(n), .groups = "drop")
 
-  all_colors <- c(
-    "response" = "#fc8d62",
-    "acqres" = "#66c2a5"
-  )
-
-  p_b <- ggplot(cnt_b_df, aes(x = n, y = category, fill = variable)) +
-    geom_col(show.legend = FALSE) +
-    scale_fill_manual(values = all_colors) +
-    geom_text(aes(label = n), hjust = -0.15, size = 3.2) +
+  p_b <- ggplot(cnt_b_df, aes(x = n, y = category, fill = fillv)) +
+    geom_col(position = position_dodge2(preserve = "single"), show.legend = FALSE) +
+    scale_fill_manual(values = c("response (real)" = "#fc8d62", "response (simulated)" = "#fdd5c2",
+                                 "acqres" = "#66c2a5")) +
+    geom_text(aes(label = n), position = position_dodge2(width = 0.9, preserve = "single"),
+              hjust = -0.15, size = 3.2) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.12))) +
     labs(x = "Count", y = NULL, title = NULL) +
     cowplot::theme_cowplot()
 
-  # --- stack them ---
-  p_a / p_b +
-    plot_layout(heights = c(1, 2))  # give more vertical room to the 2-facet plot
-
+  p_a / p_b + plot_layout(heights = c(1, 2))
 })
 
+cp_stats <- cowplot::plot_grid(plotlist = ggs_stats, ncol = 3, labels = c("B", "C", "D"))
 
-cp_stats <- cowplot::plot_grid(plotlist=ggs_stats, ncol=3, labels = c('B', 'C', 'D'))
 
 #---    1.b) Example DR-curves            ----
-V <- Vmethods
-full_preds <- V$rf$full_preds
-
 acqres_model <- readRDS(acqres_f)
 # acqres_model <- .train_acquired_resistance(train_data)
 dat <- train_data
@@ -119,11 +129,14 @@ acqres_pred <- predict(acqres_model, dat, type='prob') %>%
 break.size = 10
 ggs <- lapply(c('CR', 'PR', 'SD', 'PD', 'ND'), function(order_by){
   getNgg(full_preds, order_by = paste0('.pred_', order_by),
-         time_unified=time_unfied, dfps=dfps, plot=T) +
+         dfps=dfps, plot=T) +
     theme(legend.position = "none", title = element_blank())
 })
+ggs[[5]] <- getNgg(full_preds, order_by = paste0('.pred_', 'ND'),
+       dfps=dfps, plot=T, n=3, tailn=1) +
+  theme(legend.position = "none", title = element_blank())
 ggs[[6]] <- getNgg(acqres_pred, order_by='.pred_pos',
-                   time_unified=time_unfied, dfps = dfps, plot=T,
+                   dfps = dfps, plot=T,
                    n=1) +
   labs(subtitle = "Regrowth") +
   theme(legend.position = "none", title = element_blank())
@@ -294,7 +307,7 @@ gg_final
 dev.off()
 
 
-#--- Supp. Fig. 2) Feature distributions  ####
+#--- Supp. Fig. X) Unused - Feature distributions  ####
 time_unified <- seq(0, 60, by=2)
 dataset <- 'balanced'
 control_name <- 'untreated'
@@ -385,178 +398,145 @@ dev.off()
 
 #-----------------------------------------####
 #--- Fig. 2) Performance metrics -------- ####
+## Replaces the old Fig. 2 section of 07_generate_figures.r.
+## Reads the corrected scores from 12_performance.r (source it first):
+##   perf_ci  : per method x dataset x metric, with 95% stratified-bootstrap CIs
+##   support  : per-class reference counts (and exact recall CIs)
+##   nd       : ND detection (sensitivity / specificity with exact CIs)
+## All methods, including PDX-mRECIST, are scored over the four mRECIST classes only
+## (curves with an ND reference label are excluded; ND is reported in panel C).
 library(tidyverse)
 library(patchwork)
-library(ggtext)
 
-V <- Vmethods
-perf_summary <- sapply(V, function(i) as.matrix(i$perf)) %>% round(., 3) %>%
-  magrittr::set_colnames(names(V)) %>%
-  magrittr::set_rownames(names(V[[1]]$perf))
-
+stopifnot("run 12_performance.r first" = exists("perf_ci") && exists("support") && exists("nd"))
+nd_det <- nd                                           # avoid clashing with other uses of `nd`
 
 # ── 1. Config ──────────────────────────────────────────────────────────────────
-ML_MODELS <- c("xeva", "multilogr", "lda", "ensvm", "rbfsvm", "polysvm", "rf", "xgboost", "nnet")
+ML_MODELS    <- c("mRECIST", "multilogr", "lda", "ensvm", "rbfsvm", "polysvm", "rf", "xgboost", "nnet")
 MODEL_LABELS <- setNames(c("PDX-mRECIST", "Multilog", "LDA", "Linear-SVM", "RBF-SVM",
                            "Poly-SVM", "RF", "XGBoost", "NNet"), ML_MODELS)
 
 SUMMARY_METRICS <- c("Balanced_Accuracy", "Macro_F1", "Accuracy", "Kappa")
-METRIC_LABELS <- setNames(c("Balanced accuracy", "Macro F1",
-                            "Overall accuracy", "Cohen's kappa"), SUMMARY_METRICS)
-
+METRIC_LABELS   <- setNames(c("Balanced accuracy", "Macro F1", "Overall accuracy", "Cohen's kappa"),
+                            SUMMARY_METRICS)
 CLASS_METRICS <- c("F1_CR", "F1_PR", "F1_SD", "F1_PD")
-CLASS_LABELS <- setNames(c("CR", "PR", "SD", "PD"), CLASS_METRICS)
+CLASS_LABELS  <- setNames(c("CR", "PR", "SD", "PD"), CLASS_METRICS)
+SMALL_N <- 10                                          # classes with fewer reference curves are flagged
 
-# Colour scheme
-COL_TEST <- "#185FA5"   # ML test
-COL_EXT <- "#5DCAA5"   # ML external
-DATASET_COLOURS <- c("PDXE_Balanced" = COL_TEST,
-                     "PDXE_Validation" = COL_EXT)
-DATASET_SHAPES <- c("PDXE_Balanced" = 16,
-                    "PDXE_Validation" = 17)
+COL_TEST <- "#185FA5"; COL_EXT <- "#5DCAA5"
+DATASET_NAMES <- c(balanced = "PDXE_Balanced", paclitaxel_byl719 = "PDXE_Validation")
+DATASET_COLOURS_PLAIN <- setNames(c(COL_TEST, COL_EXT), DATASET_NAMES)
 
-# ── 2. Tidy the dataframe ──────────────────────────────────────────────────────
-tidy_perf <- function(df) {
-  df %>%
-    rownames_to_column("row_key") %>%
-    separate(row_key, into = c("dataset", "metric"), sep = "\\.", extra = "merge") %>%
-    pivot_longer(cols = all_of(ML_MODELS[-1]), names_to = "model", values_to = "value")
-}
+# dataset labels carry the number of curves in the four-class evaluation set
+ds_n <- perf_ci %>% distinct(dataset, n_eval) %>%
+  slice(match(names(DATASET_NAMES), dataset)) %>%
+  mutate(split = DATASET_NAMES[dataset], split_lab = paste0(split, " (n = ", n_eval, ")"))
+DATASET_COLOURS <- setNames(c(COL_TEST, COL_EXT), ds_n$split_lab)
+DATASET_SHAPES  <- setNames(c(16, 17), ds_n$split_lab)
 
-df_long <- tidy_perf(as.data.frame(perf_summary))
-df_long_spl <- split(df_long, f=df_long$dataset %in% c('MLtest', 'MLext'))
-tmp <- df_long_spl[['FALSE']] %>%
-  dplyr::filter(model=="lda") %>%
-  dplyr::mutate(model = "xeva",
-                dataset=gsub("mR", "ML", dataset))
-df_long <- rbind(df_long_spl[['TRUE']], tmp)
+# ── 2. Tidy ────────────────────────────────────────────────────────────────────
+df_perf <- perf_ci %>%
+  filter(method %in% ML_MODELS) %>%
+  left_join(select(ds_n, dataset, split, split_lab), by = "dataset") %>%
+  mutate(model_label = factor(MODEL_LABELS[as.character(method)], levels = MODEL_LABELS),
+         split_lab   = factor(split_lab, levels = ds_n$split_lab))
 
-# ── 3. Separate ML vs mRECIST and extract one value per mRECIST row ───────────
-df_ml <- df_long %>%
-  dplyr::mutate(split = if_else(str_detect(dataset, "test"),
-                                "PDXE_Balanced", "PDXE_Validation"),
-                model= factor(model, levels = ML_MODELS),
-                model_label = MODEL_LABELS[model])
+# ── 3. Panel A — summary metrics with 95% CIs ─────────────────────────────────
+panel_a_data <- df_perf %>%
+  filter(metric %in% SUMMARY_METRICS) %>%
+  mutate(metric_label = factor(METRIC_LABELS[metric], levels = METRIC_LABELS))
+dodge <- position_dodge(width = 0.5)
 
-dplyr::filter(df_long, dataset == 'MLext') %>% # 'MLext', 'MLtest'
-  tidyr::pivot_wider(names_from = model, values_from = value) %>%
-  dplyr::rowwise() %>%
-  dplyr::mutate(count = sum(dplyr::c_across(-c(metric, dataset, xeva)) >= xeva))
-
-# ── 4. Panel A — summary metrics dot plot ─────────────────────────────────────
-panel_a_data <- df_ml %>%
-  dplyr::filter(metric %in% SUMMARY_METRICS) %>%
-  dplyr::mutate(metric_label = METRIC_LABELS[metric],
-                metric_label = factor(metric_label, levels = METRIC_LABELS))
-
-mr_hlines <- df_ml %>%
-  dplyr::filter(metric %in% SUMMARY_METRICS) %>%
-  dplyr::mutate(metric_label = factor(METRIC_LABELS[metric], levels = METRIC_LABELS))
-
-panel_a <- ggplot2::ggplot(panel_a_data,
-                  aes(x = fct_relevel(model_label, MODEL_LABELS),
-                      y = value, colour = split, shape = split)) +
-  geom_hline(data = mr_hlines,
-             aes(yintercept = value, colour = split, linetype = split),
-             linewidth = 0.6, show.legend = TRUE) +
-  geom_point(size = 2.8, alpha = 0.9) +
-  geom_line(aes(group = split), linewidth = 0.5, alpha = 0.6) +
-  facet_wrap(~metric_label, ncol = 2, scales = "free_y") +
+panel_a <- ggplot(panel_a_data, aes(model_label, estimate, colour = split_lab, shape = split_lab,
+                                    group = split_lab)) +
+  geom_linerange(aes(ymin = lo, ymax = hi), position = dodge, linewidth = 0.5, alpha = 0.8) +
+  geom_line(position = dodge, linewidth = 0.4, alpha = 0.5) +
+  geom_point(size = 2.6, position = dodge) +
+  # reference lines go AFTER the data layers so the discrete axis is created first
+  geom_vline(xintercept = 1.5, colour = "grey80", linewidth = 0.4) +      # baseline | ML models
+  facet_wrap(~metric_label, ncol = 2) +
   scale_colour_manual(values = DATASET_COLOURS, name = NULL) +
   scale_shape_manual(values = DATASET_SHAPES, name = NULL) +
-  scale_linetype_manual(
-    values = c("ML — test" = "blank", "ML — external" = "blank",
-               "mRECIST — test" = "dashed", "mRECIST — ext." = "dotted"),
-    name = NULL
-  ) +
-  scale_y_continuous(limits = c(0.1, 1.0), breaks = seq(0.2, 1.0, 0.2),
-                     labels = scales::number_format(accuracy = 0.1)) +
-  labs(x = NULL, y = "Score") +
+  scale_y_continuous(breaks = seq(0, 1, 0.2), labels = scales::number_format(accuracy = 0.1)) +
+  coord_cartesian(ylim = c(0, 1)) +
+  labs(x = NULL, y = "Score (95% bootstrap CI)") +
   theme_classic(base_size = 11) +
-  theme(
-    strip.background  = element_blank(),
-    strip.text        = element_text(face = "bold", size = 10),
-    axis.text.x       = element_text(angle = 35, hjust = 1, size = 9),
-    legend.position   = "bottom",
-    legend.text       = element_text(size = 9),
-    legend.key.width  = unit(1.2, "cm"),
-    panel.grid.major.y = element_line(colour = "grey90", linewidth = 0.3)
-  ) +
-  guides(
-    colour   = guide_legend(nrow = 1,
-                            override.aes = list(linetype = c("solid","solid"),
-                                                shape    = c(16,17))),
-    shape    = "none",
-    linetype = "none"
-  )
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 10),
+        axis.text.x = element_text(angle = 35, hjust = 1, size = 9),
+        legend.position = "bottom", legend.text = element_text(size = 9),
+        panel.grid.major.y = element_line(colour = "grey90", linewidth = 0.3))
 
-# ── 5. Panel B — per-class F1 heatmap ─────────────────────────────────────────
-# ML heatmap data (test + ext side by side)
-heatmap_ml <- df_ml %>%
-  dplyr::filter(metric %in% CLASS_METRICS) %>%
-  dplyr::mutate(class_label = CLASS_LABELS[metric],
-                class_label = factor(class_label, levels = c("CR","PR","SD","PD", "ND")),
-                model_label = factor(model_label, levels = MODEL_LABELS))
+# ── 4. Panel B — per-class F1 heatmap (four classes; ND is not a class here) ──
+n_ref <- support %>% distinct(dataset, class, n_reference)
+heat_data <- df_perf %>%
+  filter(metric %in% CLASS_METRICS) %>%
+  mutate(class = CLASS_LABELS[metric]) %>%
+  left_join(n_ref, by = c("dataset", "class")) %>%
+  mutate(n_reference = replace_na(n_reference, 0L))
 
-# mRECIST reference bars (one value per class per split)
-heatmap_mr <- df_ml %>%
-  dplyr::filter(metric %in% CLASS_METRICS) %>%
-  dplyr::mutate(class_label = CLASS_LABELS[metric],
-                class_label = factor(class_label, levels = c("CR","PR","SD","PD", "ND")))
-
-make_heatmap <- function(data, mr_data, split_name, title) {
-  d <- data %>% filter(split == split_name)
-  mr <- mr_data %>% filter(split == if_else(str_detect(split_name, "test"),
-                                            "mRECIST — test", "mRECIST — ext."))
-
-  ggplot2::ggplot(d, aes(x = model_label, y = class_label, fill = value)) +
+make_heatmap <- function(split_name, show_caption = FALSE) {
+  d <- heat_data %>% filter(split == split_name)
+  lab <- d %>% distinct(class, n_reference) %>%
+    mutate(class = factor(class, levels = CLASS_LABELS)) %>% arrange(class) %>%
+    mutate(lab = paste0(class, "\n(n = ", n_reference, ")"))
+  d <- d %>%
+    mutate(class_lab = factor(lab$lab[match(class, lab$class)], levels = rev(lab$lab)),
+           txt = if_else(is.na(estimate), "n/a",
+                         paste0(sprintf("%.2f", estimate), if_else(n_reference < SMALL_N, "*", ""))),
+           txt_col = if_else(is.na(estimate) | estimate < 0.55, "grey20", "white"))
+  ggplot(d, aes(model_label, class_lab, fill = estimate)) +
     geom_tile(colour = "white", linewidth = 0.5) +
-    geom_text(aes(label = sprintf("%.2f", value)), size = 3, colour = "white",
-              fontface = "bold") +
-    # mRECIST reference column
-    geom_tile(data = mr,
-              aes(x = "mRECIST", y = class_label, fill = value),
-              colour = "white", linewidth = 0.5, inherit.aes = FALSE) +
-    geom_text(data = mr,
-              aes(x = "mRECIST", y = class_label,
-                  label = if_else(is.na(value), "—", sprintf("%.2f", value))),
-              size = 3, colour = "white", fontface = "bold", inherit.aes = FALSE) +
-    scale_fill_gradient(low = "#B5D4F4", high = "#042C53",
-                        na.value = "grey70",
-                        limits = c(0.2, 1.0),
-                        name = "F1",
-                        breaks = c(0.2, 0.5, 0.8, 1.0),
+    geom_text(aes(label = txt, colour = txt_col), size = 3, fontface = "bold") +
+    geom_vline(xintercept = 1.5, colour = "black", linewidth = 0.4) +
+    scale_colour_identity() +
+    scale_fill_gradient(low = "#B5D4F4", high = "#042C53", na.value = "grey85",
+                        limits = c(0, 1), breaks = c(0, 0.25, 0.5, 0.75, 1), name = "F1",
                         labels = scales::number_format(accuracy = 0.1)) +
-    labs(x = NULL, y = NULL, title = title) +
+    labs(x = NULL, y = NULL, title = paste0(split_name, " (n = ", ds_n$n_eval[ds_n$split == split_name], ")"),
+         caption = if (show_caption) paste0("* reference class with n < ", SMALL_N, " curves: estimate is unreliable") else NULL) +
     theme_classic(base_size = 11) +
-    theme(
-      axis.text.x      = element_text(angle = 35, hjust = 1, size = 9),
-      axis.text.y      = element_text(size = 10, face = "bold"),
-      plot.title       = element_text(size = 10, face = "bold"),
-      legend.key.height = unit(0.8, "cm"),
-      legend.title     = element_text(size = 9),
-      legend.text      = element_text(size = 8),
-      panel.border     = element_rect(fill = NA, colour = "grey80")
-    )
+    theme(axis.text.x = element_text(angle = 35, hjust = 1, size = 9),
+          axis.text.y = element_text(size = 9, face = "bold"),
+          plot.title = element_text(size = 10, face = "bold"),
+          plot.caption = element_text(size = 7.5, hjust = 0), plot.caption.position = "plot",
+          legend.key.height = unit(0.8, "cm"), legend.title = element_text(size = 9),
+          legend.text = element_text(size = 8), panel.border = element_rect(fill = NA, colour = "grey80"))
 }
+heat_test <- make_heatmap("PDXE_Balanced", show_caption = FALSE)
+heat_ext  <- make_heatmap("PDXE_Validation")
+panel_b <- heat_test + heat_ext + plot_layout(guides = "collect") & theme(legend.position = "right")
 
-heat_test <- make_heatmap(heatmap_ml, heatmap_mr, "PDXE_Balanced",     "PDXE_Balanced")
-heat_ext  <- make_heatmap(heatmap_ml, heatmap_mr, "PDXE_Validation", "PDXE_Validation")
-
-panel_b <- heat_test + heat_ext +
-  plot_layout(guides = "collect") &
-  theme(legend.position = "right")
+# ── 5. Panel C — ND detection, reported separately ────────────────────────────
+nd_long <- bind_rows(
+  nd_det %>% transmute(dataset, method, measure = "Sensitivity", est = sensitivity, lo = sens_lo, hi = sens_hi),
+  nd_det %>% transmute(dataset, method, measure = "Specificity", est = specificity, lo = spec_lo, hi = spec_hi)) %>%
+  filter(!is.na(est), method %in% ML_MODELS) %>%
+  mutate(split = DATASET_NAMES[dataset],
+         model_label = factor(MODEL_LABELS[as.character(method)], levels = rev(MODEL_LABELS)))
+n_nd <- nd_det$n_ND_reference[nd_det$dataset == "balanced"][1]
+panel_c <- ggplot(nd_long, aes(est, model_label, colour = split)) +
+  geom_linerange(aes(xmin = lo, xmax = hi), position = position_dodge(width = 0.6), na.rm = TRUE) +
+  geom_point(position = position_dodge(width = 0.6), size = 1.6) +
+  geom_hline(yintercept = length(MODEL_LABELS) - 0.5, colour = "grey80", linewidth = 0.4) +
+  facet_wrap(~measure) +
+  scale_colour_manual(values = DATASET_COLOURS_PLAIN, name = NULL) +
+  scale_x_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1)) +
+  labs(x = "ND detection (exact 95% CI)", y = NULL, title = "ND detection") + #,
+       # caption = paste0("Sensitivity requires ND reference curves (PDXE_Balanced: n = ", n_nd, ");\nPDX-mRECIST cannot output ND")) +
+  theme_classic(base_size = 11) +
+  theme(strip.background = element_blank(), strip.text = element_text(face = "bold", size = 10),
+        plot.title = element_text(size = 10, face = "bold"), axis.text.y = element_text(size = 9),
+        plot.caption = element_text(size = 7.5, hjust = 0), plot.caption.position = "plot",
+        legend.position = "none")
 
 # ── 6. Assemble and save ───────────────────────────────────────────────────────
+bottom <- cowplot::plot_grid(panel_b, panel_c, nrow = 1, rel_widths = c(2.3, 1), labels = c("B", "C"))
+fig2 <- cowplot::plot_grid(panel_a, bottom, ncol = 1, rel_heights = c(1.1, 1), labels = c("A", ""))
 
-fig4 <- cowplot::plot_grid(panel_a, panel_b, ncol=1,
-                           rel_heights = c(1.1, 1), labels = c("A", "B"))
-
-pdf(file.path(outdir, "figure2_pdxai.pdf"),  width = 12, height = 9)
-fig4
+pdf(file.path(get0("outdir", ifnotfound = "."), "figure2_pdxai.pdf"), width = 13, height = 10)
+print(fig2)
 dev.off()
-
-
 message("Figure 2 saved.")
 #-----------------------------------------####
 #--- Fig. 3) SHAP Feature Importance ---- ####
@@ -728,13 +708,20 @@ top_preds <- mis_pred_rep %>%
   dplyr::mutate(top_pred = max(dplyr::c_across(starts_with(".pred_") & !matches("ND")))) %>%
   dplyr::pull(top_pred)
 message(round(mean(top_preds),3), " +/- " , round(sd(top_preds),3))
+# 0.751 +/- 0.143
 rbind(table(mis_pred_rep$dataset), table(full_preds$dataset))
+# balanced paclitaxel_byl719
+# [1,]        6                15
+# [2,]      145               248
 
 mis_pred_xeva <- dplyr::filter(full_preds,
                                prediction != xeva) %>%
   dplyr::mutate(factor=paste0(prediction, "_", xeva)) %>%
   dplyr::filter(!grepl("ND", factor))
 rbind(table(mis_pred_xeva$dataset), table(full_preds$dataset))
+# balanced paclitaxel_byl719
+# [1,]       30                86
+# [2,]      145               248
 
 facet_lvls <- c('CR', 'PR', 'SD', 'PD')
 ## Predicted vs Reported
@@ -744,7 +731,7 @@ gh1 <- histogramPredProb(mis_pred_rep) +
         legend.position = "top")
 gg1 <- getNgg(mis_pred_rep, order_by = '.pred_CR',
               dfps = dfps, plot = T, n=NA, alpha=0.5,
-              time_unified=time_unfied,
+              # time_unified=time_unfied,
               facet_var=as.character(mis_pred_rep$factor)) +
   theme(plot.title = element_blank(),
         plot.subtitle = element_blank(),
@@ -763,7 +750,7 @@ gh2 <- histogramPredProb(mis_pred_xeva) +
         legend.position = "none")
 gg2 <- getNgg(mis_pred_xeva, order_by = '.pred_CR',
               dfps = dfps, plot = T, n=NA, alpha=0.5,
-              time_unified=time_unfied,
+              # time_unified=time_unfied,
               facet_var=as.character(mis_pred_xeva$factor)) +
   theme(plot.title = element_blank(),
         plot.subtitle = element_blank(),
@@ -784,11 +771,11 @@ inv_class_map <- setNames(names(class_map), class_map)
 # names(class_lvls) <-paste0("Class_", seq_along(class_lvls))
 
 # Take top example from each misclassified group
-examples <- mis_pred_xeva %>%
-  dplyr::group_by(factor) #%>%
-dplyr::slice_min(order_by = pmax(.pred_CR, .pred_PD, .pred_PR, .pred_SD),
-                 n = 3) %>%
-  ungroup()
+# examples <- mis_pred_xeva %>%
+#   dplyr::group_by(factor) #%>%
+# dplyr::slice_min(order_by = pmax(.pred_CR, .pred_PD, .pred_PR, .pred_SD),
+#                  n = 3) %>%
+#   ungroup()
 examples <- mis_pred_xeva
 
 # Extract the input matrix values for each example
@@ -811,7 +798,7 @@ names(shp) <- inv_class_map[names(shp)]
 # Plot the curve of interest
 gg_example <- getNgg(examples[idx,,drop=F], order_by = '.pred_CR',
                      dfps = dfps, plot = T, n=NA, alpha=0.5,
-                     time_unified=time_unfied,
+                     # time_unified=time_unfied,
                      facet_var=as.character(examples[idx,,drop=F]$factor)) +
   theme(plot.title = element_blank(),
         plot.subtitle = element_blank(),
@@ -819,8 +806,10 @@ gg_example <- getNgg(examples[idx,,drop=F], order_by = '.pred_CR',
         legend.position = "none") +
   labs(y="Volume Change", x="Time")
 gg_example
-t(example_data[idx,c('nadir_nadir_vc', 'nadir_nadir_avg_vc')])
-
+t(example_data[idx,c('nadir_nadir_vc', 'nadir_nadir_avg_vc')]) #    NAdir VC and avg VC
+# LEE011.X-1835
+# nadir_nadir_vc        -62.354395
+# nadir_nadir_avg_vc     -4.126083
 
 shap_p1 <- plotAggregateShapWaterfall(shp, remove_category='ND', order_by='PR', max_n=13)
 
@@ -882,6 +871,17 @@ dev.off()
 
 #-----------------------------------------####
 #--- Supp.Fig. 2) Edge cases              ----
+full_preds <- V$rf$full_preds
+pred_cols <- paste0(".pred_", full_preds$prediction)
+prob_cuts <- c(0, 0.5, 0.7, 0.8, 0.9, 1)
+recist_classes <- c("CR","PR","SD","PD")
+
+prob_mat <- as.matrix(full_preds[, paste0(".pred_", recist_classes)])
+full_preds2 <- full_preds %>%
+  dplyr::mutate(pred_prob = prob_mat[cbind(seq_len(n()),
+                                           match(prediction, recist_classes))],
+                pcuts = cut(pred_prob, prob_cuts, include.lowest = TRUE))
+
 clid <- 'pred_prob'
 grps <- full_preds2 %>%
   dplyr::filter(prediction != 'ND') %>%
@@ -890,7 +890,6 @@ grps <- full_preds2 %>%
 
 # facet_lvls <- levels(cut(seq(0,1,by=0.05), prob_cuts, include.lowest=T  ))
 gg_classes <- getNgg(grps, order_by = clid, dfps = dfps, plot = T, n=NA, alpha=0.5,
-                     time_unified=time_unfied,
                      facet_var=NULL, metadata=dplyr::select(grps, c(pcuts, prediction))) +
   facet_grid(rows = vars(prediction),cols = vars(pcuts),drop = FALSE) +
   labs(subtitle='Best prediction mapping', title='',
@@ -1125,7 +1124,7 @@ gg_bar_prob <- ggplot(pred_i, aes(x = pred_prob_RS, y = bar, colour = pred)) +
         legend.title = element_text(face = "bold"))
 
 message("mean=", round(mean(pred_i$pred_prob), 3), "; median=", round(median(pred_i$pred_prob),3))
-
+# mean=0.651; median=0.656
 
 left_col <- cowplot::plot_grid(gg_violin, gg_bar_prob, ncol = 1,
                                align = 'v', labels = c("A", "B"))

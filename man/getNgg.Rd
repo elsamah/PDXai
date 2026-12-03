@@ -11,6 +11,7 @@ getNgg(
   plot = FALSE,
   n = 1,
   alpha = 1,
+  tailn = NA,
   facet_var = NULL,
   metadata = NULL
 )
@@ -31,6 +32,8 @@ for the selected samples. Defaults to \code{FALSE}.}
 \item{n}{Number of samples to select. If \code{NA}, all samples are returned.}
 
 \item{alpha}{Numeric transparency value passed to the plotting function.}
+
+\item{tailn}{Tail n of selected samples. If \code{NA}, all samples from \code{n} are returned}
 
 \item{facet_var}{Optional vector defining a grouping variable for plot
 faceting.}

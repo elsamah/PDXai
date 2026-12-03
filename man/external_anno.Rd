@@ -11,7 +11,7 @@ A data frame containing dataset identifiers and response labels.
 Internal PDXai dataset.
 }
 \usage{
-data(external_anno)
+external_anno
 }
 \description{
 Response annotations for the external validation datasets.

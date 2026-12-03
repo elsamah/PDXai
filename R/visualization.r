@@ -139,9 +139,11 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
 #' @param plot Logical indicating whether to generate a tumor response plot
 #'   for the selected samples. Defaults to `FALSE`.
 #' @param n Number of samples to select. If `NA`, all samples are returned.
+#' @param tailn Tail n of selected samples. If `NA`, all samples from `n` are returned
 #' @param alpha Numeric transparency value passed to the plotting function.
 #' @param facet_var Optional vector defining a grouping variable for plot
 #'   faceting.
+#'
 #' @param metadata Optional data frame containing metadata to include in the
 #'   plot.
 #'
@@ -150,13 +152,16 @@ ggPlotDrugCurve <- function(obj, dataset, sampleid, time_unified,
 #'
 #' @export
 getNgg <- function(full_preds, order_by, dfps=NULL,
-                    plot=FALSE, n=1, alpha=1,
+                    plot=FALSE, n=1, alpha=1, tailn=NA,
                     facet_var=NULL, metadata=NULL){
   if(is.na(n)){
     i <- full_preds
   } else {
     i <- dplyr::slice_max(full_preds, order_by=!!rlang::sym(order_by), n=n) %>%
       head(n)
+  }
+  if(!is.na(tailn)){
+    i <- i %>% tail(tailn)
   }
 
   if(plot){

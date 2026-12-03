@@ -11,7 +11,7 @@ A list containing longitudinal tumor growth measurements.
 Internal PDXai dataset.
 }
 \usage{
-data(dfps)
+dfps
 }
 \description{
 Longitudinal tumor growth data used by PDXai.

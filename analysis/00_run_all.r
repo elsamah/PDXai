@@ -53,10 +53,15 @@ outf <- 'Vmethods_performance'
 # ------------------------------------------------------------------------------
 # Run analysis pipeline
 for(d in c(data_dir, outdir, modelsdir)) dir.create(d, recursive = T, showWarnings = F)
+setwd("~/git/PDXai/")
 source("analysis/01_load_data.r")
 source("analysis/02_build_dfps.r")
 source("analysis/03_calculate_features.r")
 source("analysis/04_assemble_data.r")
 source("analysis/05_predict_regrowth.r")
 source("analysis/06_train_and_score_models.r")
+# source("analysis/06b_calibration.r")
+source("analysis/06c_recalibration.r")
+source("analysis/06d_performance_scoring.r")
+source("analysis/06e_cohort_tables.r")
 source("analysis/07_generate_figures.r")

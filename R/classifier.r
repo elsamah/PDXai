@@ -428,3 +428,66 @@ log_nonmatching_preds <- function(pred, data, datasetid, xevamrecist=NULL, ret.f
   res
 }
 
+#' recalibrate_preds
+#' @description Recalibrates class probabilities using temperature scaling.
+#' Each class probability is raised to the power `1/T` and the probabilities
+#' are renormalised to sum to one. The scaling parameter `T` is estimated per model by
+#' 06b_calibration.r on labelled held-out data and saved to
+#' `temperature_scalers.rds`.
+#'
+#' @param pred A data frame of model predictions containing the class
+#'   probability columns `.pred_CR`, `.pred_PR`, `.pred_SD`, `.pred_PD` and
+#'   `.pred_ND`, as returned by [get_confusion_matrix()] or stored in
+#'   `Vmethods[[method]]$full_preds`.
+#' @param method Character string naming the model whose scaler should be used,
+#'   such as `"rf"` or `"xgboost"`. Must be a name in `scalers`. Defaults to
+#'   `"rf"`.
+#' @param scalers Optional named list or numeric vector of temperature
+#'   parameters, with one `T` per model. If `NULL`, the scalers are read from
+#'   `scalers_f`.
+#' @param scalers_f Optional path to an `.rds` file containing the named list
+#'   of temperature parameters, such as `temperature_scalers.rds`. Used only
+#'   when `scalers` is `NULL`.
+#' @param update_class Updates class predictions
+#'
+#' @returns The input data frame with the class probability columns replaced by
+#'   their recalibrated values, the column named by `class_col` updated, and a
+#'   new `pred_prob` column giving the recalibrated probability of the top class.
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' scalers <- readRDS("temperature_scalers.rds")
+#'
+#' # Recalibrate predictions returned by get_confusion_matrix()
+#' preds <- get_confusion_matrix(model, test_data, get_cm = FALSE)$predictions
+#' preds_cal <- recalibrate_preds(preds, method = "rf", scalers = scalers)
+#'
+#' # Recalibrate the stored held-out predictions
+#' full_cal <- recalibrate_preds(Vmethods$rf$full_preds, method = "rf",
+#'                               scalers = scalers, class_col = "prediction")
+#'
+#' # Or load the scalers from file
+#' preds_cal <- recalibrate_preds(preds, method = "rf",
+#'                                scalers_f = "models/temperature_scalers.rds")
+#' }
+recalibrate_preds <- function(pred, method = "rf", update_class = FALSE,
+                              scalers = NULL, scalers_f = NULL) {
+  if (is.null(scalers)) {
+    if (is.null(scalers_f) || !file.exists(scalers_f))
+      stop("Provide `scalers` or a valid `scalers_f` (temperature_scalers.rds).")
+    scalers <- readRDS(scalers_f)
+  }
+
+  pc <- grep("^\\.pred_(CR|PR|SD|PD|ND)$", colnames(pred), value = TRUE)
+  Q  <- .temp_apply(as.matrix(pred[, pc]), scalers[[method]])
+  pred[, pc] <- Q
+  if (update_class){
+    pred$.pred_class <- factor(sub("^\\.pred_", "", pc[max.col(Q, ties.method = "first")]),
+                               levels = levels(pred$.pred_class))
+  }
+
+  # probability of the class that was actually called (equals max(Q) when the call is the argmax)
+  pred$pred_prob <- Q[cbind(seq_len(nrow(Q)), match(paste0(".pred_", as.character(pred$.pred_class)), pc))]
+  pred
+}

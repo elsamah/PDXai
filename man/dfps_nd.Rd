@@ -11,7 +11,7 @@ A list containing longitudinal tumor growth measurements.
 Internal PDXai dataset.
 }
 \usage{
-data(dfps_nd)
+dfps_nd
 }
 \description{
 Simulated non-discriminatory tumor response curves used for model training.
